@@ -97,7 +97,7 @@ writeFileSync(smileyOut, smiley)
 console.log(`✔ Smiley Sans（得意黑）: ${Math.round(smiley.length / 1024)} KB`)
 
 // 2b. 柳建毛草 Liu Jian Mao Cao（名字单独展示，草书）：名字用字 + 拉丁数字保底
-const LIU_CHARS = '蒋宇龙' + '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ·，。'
+const LIU_CHARS = '王景棠' + '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ·，。'
 const LIU_SRC = join(root, 'materials', 'fonts', 'liujianmaocao', 'LiuJianMaoCao-Regular.ttf')
 const liu = await subsetFont(readFileSync(LIU_SRC), LIU_CHARS, { targetFormat: 'woff2' })
 const liuOut = join(root, 'src', 'fonts', 'liu-jian-mao-cao-regular.woff2')

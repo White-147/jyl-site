@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""站点图标生成器：从柳建毛草字体渲染「蒋」字标。
+"""站点图标生成器：从柳建毛草字体渲染「王」字标。
 
 为什么需要这个脚本
   旧图标是 AI 生成的位图（蓝青渐变 + 餐叉 + 花体 JYL），存在四个问题：
@@ -38,7 +38,7 @@ FONT = os.path.join(ROOT, 'materials', 'fonts', 'liujianmaocao', 'LiuJianMaoCao-
 FAVICON_DIR = os.path.join(ROOT, 'public', 'favicons')
 IMAGE_DIR = os.path.join(ROOT, 'public', 'images')
 
-CHAR = '蒋'
+CHAR = '王'
 GRAPHITE = (26, 28, 30)      # --color-ink
 AMBER = (242, 169, 59)       # --color-brand-300
 SS = 8                       # 超采样倍数
@@ -100,7 +100,7 @@ def make_maskable(size_px):
     """Android 自适应图标：系统会裁成各种形状，内容必须收在中心安全区（约 80%）。
 
     因此这里不用圆角、底色铺满整张画布，字形留白放大到 20%，
-    保证在圆形/圆角方形等任意裁切下「蒋」都完整。
+    保证在圆形/圆角方形等任意裁切下「王」都完整。
     """
     glyph = _glyph_mask(size_px, pad_ratio=0.20, dilate=DILATE)
     tile = Image.new('RGB', (size_px, size_px), GRAPHITE)

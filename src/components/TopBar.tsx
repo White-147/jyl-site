@@ -152,7 +152,7 @@ export default function TopBar() {
           参考站（韶远 / 米游社 / 因缘精灵）的内容都是撑满 + 固定左右留白。
           上限取 112rem（1792px）是为了超宽屏不把品牌与控件甩到两端。 */}
       <div className="relative mx-auto flex h-16 max-w-[112rem] items-center justify-between gap-2 px-4 sm:px-6 lg:px-8">
-        {/* 品牌：站点图标（柳建毛草「蒋」字，与 favicon 同源）+ 站名。
+        {/* 品牌：站点图标（柳建毛草「王」字，与 favicon 同源）+ 站名。
             ⚠️ **它不再是链接**（2026-09 用户明确要求「logo 跳转功能很多余，两边都去掉」）。
                原本主站里点它回顶部、文档区里点它回文档首页 —— 但顶栏右侧已经有「顶部」按钮，
                文档区也有独立的「返回作品集」入口（桌面在横栏里、手机在吸顶条左侧），

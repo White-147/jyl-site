@@ -107,7 +107,7 @@ export default function Hero() {
             >
               <img
                 src="images/avatar-red.webp"
-                alt="蒋宇龙红底证件照"
+                alt="王景棠红底证件照"
                 width={400}
                 height={560}
                 className="h-16 w-16 rounded-full object-cover object-[50%_18%] shadow-lg ring-4 ring-brand-100 transition-transform group-hover:scale-105 sm:h-24 sm:w-24 dark:ring-brand-500/25"
@@ -177,7 +177,7 @@ export default function Hero() {
       {showAvatar && (
         <Lightbox
           src="images/avatar-red.webp"
-          alt="蒋宇龙红底证件照"
+          alt="王景棠红底证件照"
           onClose={() => setShowAvatar(false)}
         />
       )}
