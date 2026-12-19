@@ -61,4 +61,20 @@ function injectFontPreload(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss(), injectFontPreload()],
+  /**
+   * Vite 8 默认扫描根目录下所有 HTML 文件做依赖预构建。`public/preview/` 里是
+   * 各演示项目独立构建的静态产物，它们有自己的 bare import（例如
+   * `@emotion/is-prop-valid`），不属于本站依赖。若被扫进来，冷启动会报
+   * “Failed to run dependency scan. Skipping dependency pre-bundling”，随后
+   * react-dom prebundle 失配、主应用无法挂载，`#boot` 就永远等不到 `app:ready`。
+   * 因此只让 Vite 扫描唯一真实入口 index.html。
+   * 详见 MAINTAINING.md 第 19 条。
+  */
+  optimizeDeps: { entries: ['index.html'] },
+  /**
+   * `npm run docs:anchors` 会把临时 Chrome profile 写到 `.dsh-shots/.chrome-profile`。
+   * 若 dev server 同时运行且监听这个目录，Windows 上被浏览器锁住的 Cookies 会让
+   * Vite 的 fs watcher 抛 EBUSY 并直接终止 dev server。测试产物不参与 HMR，必须忽略。
+   */
+  server: { watch: { ignored: ['**/.dsh-shots/**'] } },
 })

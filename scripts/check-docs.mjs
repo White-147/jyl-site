@@ -33,6 +33,10 @@ const manifest = JSON.parse(readFileSync(MANIFEST, 'utf8'))
 const pages = manifest.pages
 const ready = pages.filter((p) => p.status === 'ready')
 const byPath = new Map(pages.map((p) => [`${p.section}/${p.id}`, p]))
+/** UE 笔记走章级合页：阈值是 10 屏（长章按 H3 拆）；论文仍是 pack 的 4 屏。与 build-docs 同源。 */
+const CHAPTER_BUDGET = manifest.chapterBudget ?? 10
+const CHAPTER_SOURCES = new Set(manifest.chapterSources ?? [])
+const budgetOf = (p) => (CHAPTER_SOURCES.has(p.source) ? CHAPTER_BUDGET : BUDGET)
 
 /* ---- 1. 每页都要有真实文件，且不能是空壳 ---- */
 for (const p of ready) {
@@ -195,9 +199,10 @@ for (const p of ready) {
     .replace(/&[a-z]+;|&#\d+;/gi, ' ')
     .replace(/\s+/g, '')
   const screens = ((text.length / (MOBILE_COL_PX / 16)) * LINE_PX + imgPx) / MOBILE_VIEW_PX
-  if (screens > BUDGET + 0.6) {
+  const limit = budgetOf(p)
+  if (screens > limit + 0.6) {
     over++
-    notes.push(`${p.section}/${p.title} 实测 ${screens.toFixed(1)} 屏（预算 ${BUDGET}）`)
+    notes.push(`${p.section}/${p.title} 实测 ${screens.toFixed(1)} 屏（${CHAPTER_SOURCES.has(p.source) ? '长章' : '论文'}阈值 ${limit}）`)
   }
 }
 
@@ -213,11 +218,84 @@ for (const p of ready) {
   const file = join(OUT_ROOT, p.html)
   if (!existsSync(file)) continue
   const html = readFileSync(file, 'utf8')
-  for (const m of html.matchAll(/href="#\/docs\/([^/"]+)\/([^"]+)"/g)) {
+  /**
+   * ⚠️ 章级合页后互链会带 `?s=<标题 slug>`（旧版 chapter 全是一页一标题，几乎不会带）。
+   *    旧正则把 `page?s=anchor` 整段当页 id → 全量假报「互链指向不存在的页」。
+   *    现在把 `?s=` 拆开，并验证锚点真的存在于目标页。
+   */
+  for (const m of html.matchAll(/href="#\/docs\/([^/"]+)\/([^"?#]+)(?:\?s=([^"#]*))?"/g)) {
     links++
-    const target = `${m[1]}/${decodeURIComponent(m[2])}`
-    if (!byPath.has(target)) fail(`互链指向不存在的页：${p.section}/${p.id} → #/docs/${target}`)
+    const sec = decodeURIComponent(m[1])
+    const target = `${sec}/${decodeURIComponent(m[2])}`
+    const targetPage = byPath.get(target)
+    if (!targetPage || targetPage.status !== 'ready') {
+      fail(`互链指向不存在的页：${p.section}/${p.id} → #/docs/${target}`)
+      continue
+    }
+    if (m[3]) {
+      const anchor = decodeURIComponent(m[3])
+      const tf = join(OUT_ROOT, targetPage.html)
+      const tids = new Set([...readFileSync(tf, 'utf8').matchAll(/\bid="([^"]+)"/g)].map((x) => x[1]))
+      if (!tids.has(anchor)) {
+        fail(`互链锚点在目标页不存在：${p.section}/${p.id} → #/docs/${target}?s=${anchor}`)
+      }
+    }
   }
+}
+
+/* ---- 5.5 旧 UE 页 alias：旧 URL → 章级页 + ?s= 标题锚点 ----
+ *
+ * 旧 per-heading 站点有 138 个 UE 页（每个 H3/H4 一页）。章级合页后这些 URL 会变，
+ * 但外部收藏/旧消息/旧链接不能死。build-docs 用节点身份生成 aliases（含全局去重后的
+ * `1-文件-2`/`3-窗口-2` 等实际锚点）。这里逐条验证：
+ *   · 目标页存在且属于同一分区；
+ *   · 目标锚点真的存在于目标页 HTML，且其标题文字 = 旧页标题（防 `1-文件` 落错页/落错标题）；
+ *   · alias 键若同时是新页路由，二者必须是同一页（否则旧 URL 会被新页“截胡”）；
+ *   · 固定抽查 `1-文件`、`3-窗口-2` 等全局去重样例与至少 138 条（旧 UE 页基线）。
+ */
+{
+  const aliases = manifest.aliases ?? {}
+  const aliasEntries = Object.entries(aliases)
+  if (aliasEntries.length < 138) {
+    fail(`旧页 alias 数量不足：${aliasEntries.length} < 138（旧 UE 页基线）`)
+  }
+  let aliasOk = 0
+  for (const [key, a] of aliasEntries) {
+    const sec = key.slice(0, key.indexOf('/'))
+    const target = byPath.get(`${sec}/${a.page}`)
+    if (!target || target.status !== 'ready') {
+      fail(`旧页 alias 目标页不存在：${key} → ${sec}/${a.page}`)
+      continue
+    }
+    if (target.source !== a.source) {
+      fail(`旧页 alias 目标源不符：${key} → ${target.id}（alias.source=${a.source}，目标=${target.source}）`)
+    }
+    const html = readFileSync(join(OUT_ROOT, target.html), 'utf8')
+    const hs = new Map(
+      [...html.matchAll(/<h([1-6])[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g)].map((m) => [
+        m[2],
+        m[3].replace(/<[^>]+>/g, '').replace(/\s+/g, '').trim(),
+      ]),
+    )
+    const text = hs.get(a.anchor)
+    if (!text) {
+      fail(`旧页 alias 锚点不存在：${key} → ${target.id}#${a.anchor}`)
+      continue
+    }
+    if (text !== String(a.title).replace(/\s+/g, '').trim()) {
+      fail(`旧页 alias 落点标题不符：${key} 期望「${a.title}」，实际「${text}」（${target.id}#${a.anchor}）`)
+      continue
+    }
+    const direct = byPath.get(key)
+    if (direct && direct.id !== target.id) {
+      fail(`旧页 alias 与新页路由冲突：${key} → ${target.id}，但同 id 新页是 ${direct.id}`)
+    }
+    aliasOk++
+  }
+  for (const key of ['theory/1-文件', 'theory/3-窗口-2', 'theory/3-窗口', 'theory/11-功能', 'theory/13-fab插件的安装', 'combat/11-新增前置操作']) {
+    if (!aliases[key]) fail(`旧页 alias 缺少关键样例：${key}`)
+  }
+  notes.push(`旧页 alias ${aliasOk}/${aliasEntries.length} 条：旧 UE 页 → 章级页 + 标题锚点，全部有可见落点`)
 }
 
 /* ---- 6. 源 ↔ 产物逐条对账（**防静默丢内容**） ----
@@ -275,10 +353,10 @@ const sourceFile = (section, id) => {
     const raw = readFileSync(file, 'utf8')
     const isHtml = file.endsWith('.html')
 
-    // 源里的标题
+    // 源里的标题（H1–H6 都算：`blueprint-base.md:64` 的 H5 曾因旧正则只认 H1–H4 而被当作正文、原样露出 `#####`）
     const srcHeadings = isHtml
-      ? [...raw.matchAll(/<h[1-4][^>]*>([\s\S]*?)<\/h[1-4]>/g)].map((m) => norm(m[1]))
-      : [...raw.matchAll(/^#{1,4}[ \t]+(.+)$/gm)].map((m) => norm(m[1]))
+      ? [...raw.matchAll(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/g)].map((m) => norm(m[2]))
+      : [...raw.matchAll(/^(#{1,6})[ \t]+(.+)$/gm)].map((m) => norm(m[2]))
     /**
      * 源里的配图。键**只取文件名（去扩展名）**。
      *
@@ -301,7 +379,7 @@ const sourceFile = (section, id) => {
       const f = join(OUT_ROOT, p.html)
       if (!existsSync(f)) continue
       const html = readFileSync(f, 'utf8')
-      for (const m of html.matchAll(/<h[1-4][^>]*>([\s\S]*?)<\/h[1-4]>/g)) pageHeadings.add(norm(m[1]))
+      for (const m of html.matchAll(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/g)) pageHeadings.add(norm(m[2]))
       for (const m of html.matchAll(/(?:src=")([^"]+\.webp)/g)) {
         /* ⚠️ 与源侧同一口径：**basename + 去扩展名**（见上面 srcImages 的注释，两侧不一致会全量假报）
            ⚠️ 还要**先解码**：产物里的 src 是百分号编码（中文/空格都被编码），
@@ -336,7 +414,7 @@ const sourceFile = (section, id) => {
   notes.push(`源↔产物对账共核对 ${headingsChecked} 条标题、${imagesChecked} 张配图`)
 }
 
-/* ---- 7. 正文首个标题必须**就是页面标题本身**，且不能是祖先标题 ----
+/* ---- 7. 正文必须有**可见的首标题**，且它就是页面标题本身、不是祖先标题 ----
  *
  * 2026-09 定稿的规则：**正文从主题标题本身开始、保持源文件里的原始层级**，
  * 页头只回答「我在哪」（来源文档 + 面包屑），不再显示页面大标题。
@@ -347,16 +425,22 @@ const sourceFile = (section, id) => {
  *       2.3、2.4 留在正文是 h2 —— 同级看起来像父子。
  *   乙、页头显示大标题 + 正文保留标题 → 16 页标题重复。
  *   现在：标题归位到正文，页头放一个 `sr-only` 的 h1 保证文档结构合法。
+ *
+ * ⚠️ 2026-12 章级合页前的盲区：`check-docs` 曾在“正文里找不到任何 h1–h4”时直接
+ *    `continue`，注释写「整页只有正文、没有小标题是合法的」。结果旧 `per-heading`
+ *    路径把 138 个 UE 页的主题标题也 drop 掉（正文 0 个 h1–h4，只剩面包屑），
+ *    自检却全绿。现在**没有可见首标题一律失败**；`p.title/ancestors/labels` 只能用于
+ *    源↔产物对账，不能替代正文标题。
  */
 for (const p of ready) {
   const file = join(OUT_ROOT, p.html)
   if (!existsSync(file)) continue
   const html = readFileSync(file, 'utf8')
-  const first = [...html.matchAll(/<h([1-4])[^>]*>([\s\S]*?)<\/h\1>/g)]
+  const first = [...html.matchAll(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/g)]
     .map((m) => stripTags(m[2]).replace(/\s+/g, '').trim())
     .find(Boolean)
   if (!first) {
-    // 整页只有正文、没有小标题是合法的（比如「4.添加注释」那种一段话的页）
+    fail(`正文没有可见标题：[${p.section}/${p.id}] 页标题「${p.title}」没有落在页面 HTML 的 h1–h6 里`)
     continue
   }
   if (first !== p.title.replace(/\s+/g, '')) {
@@ -415,10 +499,10 @@ console.log('文档区自检')
 console.log(`  ${sections.map((s) => `${s.label} ${s.ready}/${s.total}`).join(' · ')}`)
 console.log(
   `  页 ${ready.length} · 平均 ${(ready.reduce((a, p) => a + p.stats.screens, 0) / ready.length).toFixed(1)} 屏/篇 · ` +
-    `正文 ${ready.reduce((a, p) => a + p.stats.chars, 0)} 字 · 图 ${imgTotal} 张 · 互链 ${links} 条`,
+    `正文 ${ready.reduce((a, p) => a + p.stats.chars, 0)} 字 · 图 ${imgTotal} 张 · 互链 ${links} 条 · 旧页 alias ${Object.keys(manifest.aliases ?? {}).length} 条`,
 )
 if (notes.length) {
-  console.log(`\n  ℹ 超预算 ${over} 篇（单块拆不动，需要原文补子标题）：`)
+  console.log(`\n  ℹ 超阈值 ${over} 篇（论文 ${BUDGET} 屏 / UE 长章 ${CHAPTER_BUDGET} 屏；单块拆不动）：`)
   for (const n of notes) console.log(`    · ${n}`)
 }
 if (problems.length) {

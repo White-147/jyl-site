@@ -21,10 +21,9 @@ import { contact } from '../data/contact'
  */
 export default function Footer() {
   return (
-    /* ⚠️ 页脚上缘那道**琥珀弧光**是"金色暖章"的第二处（2026-09 第十二轮）：
+    /* ⚠️ 页脚底部那道**琥珀弧光**是"金色暖章"的第二处（2026-09 第十二轮）：
        `relative` + 一个绝对定位的 `arc` 层，纯 radial-gradient，零请求。
-       它对应命理的"丙丁火第一"（火为暖局之神）—— 页脚是整页的收尾，
-       在这儿点一盏暖灯，比在正文区加装饰更克制、也不干扰阅读。 */
+       页脚是整页的收尾，在这儿点一盏暖灯，比在正文区加装饰更克制、也不干扰阅读。 */
     <footer className="relative overflow-hidden border-t border-line-dark bg-footer-dark py-7 pb-20 text-center md:pb-7">
       <div
         aria-hidden="true"

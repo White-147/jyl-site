@@ -4,6 +4,15 @@
 //
 // 设计要点（改之前先读完）：
 //
+// 0. **2026-12 起 UE 笔记改为「章级合页」**（用户定向，方向 A）：
+//    · 默认一个 H2“章”= 一页，H3/H4/H5 留在页内（保留原文/编号/slug/id，进 TOC 与锚点）；
+//    · 整章 > `CHAPTER_BUDGET`（10）屏时才按 H3 子树顺序贪心分组拆页；
+//    · 论文继续走 `pack` 的 4 屏预算，不变。
+//    旧的 `per-heading` 拆分函数**保留但不再用于出页**：它只用来在内存里重现旧 UE 页清单，
+//    生成旧页 URL 的 alias（`manifest.aliases`：旧页 id → 新页 id + 实际标题 id）。
+//    ⚠️ 旧的 `per-heading` 页面主题标题会被 `dropLeadingHeadings` 摘掉（138 页正文无标题），
+//    章级页的 `dropCount` = 0，主题标题保留在正文 —— 这正是 2026-09 的原始意图。
+//
 // 1. **一份源拆成多页**。早期是一篇源 = 一页，实测最长的一篇（蓝图编程基础）在手机上
 //    是 **56 屏**，读者根本翻不到底。现在按标题层级**贪心装箱**：能塞进预算的相邻小节
 //    合成一页，塞不下就下钻一级（h2 → h3 → h4），实在拆不动的叶子块如实保留并在报告里点名。
@@ -39,6 +48,13 @@ const argVal = (name, fallback) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback
 }
 const DEFAULT_BUDGET = Number(argVal('--budget', '4.0'))
+/**
+ * 章级合页的“长章例外”阈值（2026-12 用户定向）：
+ *   · 默认一个 H2 “章” = 一页，H3/H4/H5 留在页内（保留标题/锚点/目录）；
+ *   · 只有整章 > 10 屏时，才按 H3 子树的顺序贪心分组拆页（避免又回到 0.4 屏一页）。
+ * 论文继续走 `pack` 的 4 屏预算；两者互不影响。
+ */
+const CHAPTER_BUDGET = 10
 const QUIET = args.includes('--quiet')
 
 /* ============================ 版面常量（改这里就够） ============================ */
@@ -130,7 +146,7 @@ const SOURCES = [
     subtitle: '环境准备、Fab、项目模板、界面与快捷键',
     order: 1,
     group: '入门',
-    split: { mode: 'per-heading' },
+    split: { mode: 'chapter' },
     /**
      * ⚠️ **不配 `download`**（用户 2026-10 定向）：这一篇后续还要继续更新，
      *    捆绑一份会过期的 PDF 反而更糟。其余四篇已定稿，才配原件下载。
@@ -146,7 +162,7 @@ const SOURCES = [
     order: 2,
     group: '蓝图',
     prereq: 'unreal5-notes',
-    split: { mode: 'per-heading' },
+    split: { mode: 'chapter' },
     download: { file: 'theory/source/pdf/blueprint-base.pdf' },
   },
   {
@@ -159,7 +175,7 @@ const SOURCES = [
     order: 3,
     group: '界面',
     prereq: 'unreal5-notes',
-    split: { mode: 'per-heading' },
+    split: { mode: 'chapter' },
     download: { file: 'theory/source/pdf/ue5-window-base.pdf' },
   },
   {
@@ -172,7 +188,7 @@ const SOURCES = [
     order: 4,
     group: '界面',
     prereq: 'ue5-window-base',
-    split: { mode: 'per-heading' },
+    split: { mode: 'chapter' },
     download: { file: 'theory/source/pdf/ue5-window-advanced.pdf' },
   },
   {
@@ -185,7 +201,7 @@ const SOURCES = [
     order: 5,
     group: '蓝图',
     prereq: 'blueprint-base',
-    split: { mode: 'per-heading' },
+    split: { mode: 'chapter' },
     download: { file: 'theory/source/pdf/blueprint-program-base.pdf' },
   },
 
@@ -198,7 +214,7 @@ const SOURCES = [
     subtitle: '从零做一个可玩的第一人称射击关卡',
     order: 1,
     group: '实战案例',
-    split: { mode: 'per-heading' },
+    split: { mode: 'chapter' },
   },
   {
     id: 'challenge-game-notes',
@@ -211,7 +227,7 @@ const SOURCES = [
     order: 2,
     group: '实战案例',
     prereq: 'fps-game-notes',
-    split: { mode: 'per-heading' },
+    split: { mode: 'chapter' },
   },
 ]
 
@@ -416,13 +432,20 @@ function makeInline(ctx) {
   }
 }
 
-/** markdown → { level, title, bodyLines }[]（按标题行切段） */
+/**
+ * markdown → { level, title, bodyLines }[]（按标题行切段）
+ *
+ * 支持 H1–H6：旧版只认 `#{1,4}`，`blueprint-base.md:64` 的 `##### Actor组件类型`
+ * 于是被当成普通正文，页面上原样显示 `##### Actor组件类型`（且自检也看不到）。
+ * 现在 H5/H6 与 H2–H4 一样进块树；章级合页时它们只做页内小节（不单独成页），
+ * 同时进入 `toc` / 锚点 / 源↔产物对账。
+ */
 function splitMarkdownByHeading(md) {
   const lines = md.replace(/\r\n?/g, '\n').split('\n')
   const segs = []
   let cur = null
   for (const line of lines) {
-    const h = line.trim().match(/^(#{1,4})\s+(.*)$/)
+    const h = line.trim().match(/^(#{1,6})\s+(.*)$/)
     if (h) {
       cur = { level: h[1].length, title: h[2].trim(), bodyLines: [] }
       segs.push(cur)
@@ -619,6 +642,9 @@ function toLeaf(n, extra = {}) {
   b.chars = n.ownChars
   b.imgPx = n.ownImgPx
   b.images = n.ownImages
+  /* 稳定节点身份：旧页兼容 alias 靠它把“旧页主题节点”映射到新页里的实际标题 id。
+     只用于内存中的分页/渲染，不进 manifest、不影响任何输出字段。 */
+  b._nid = n._nid
   return Object.assign(b, extra)
 }
 
@@ -842,6 +868,80 @@ function splitByNumberedHeading(tree, budget) {
 }
 
 /**
+ * 章级合页（2026-12 用户定向；方向 A）：
+ *   · **默认一个 H2“章” = 一页**：H2 标题是页面主题（保留在正文里），
+ *     它下面的 H3/H4/H5 全部留在页内（保留原文、编号、slug/id、锚点与 TOC）。
+ *   · **长章例外**：整章超过 `budget`（默认 10 屏）时，按 H3 子树顺序贪心分组拆页；
+ *     每页主题 = 该组第一个 H3（H2 变成 ancestors / 左栏分组头，面包屑里可见），
+ *     H3/H4 照旧是页内小节。H3 是原文里的主题边界，不是人为凑页。
+ *   · 不在这里重命名/降级任何标题 —— H3/H4 的 slug 仍由 `slugify(标题原文)` 生成。
+ *
+ * ⚠️ 与 `splitByNumberedHeading` 的关键区别：
+ *   · 边界只有 H2（长章时退到 H3 分组），H4 不再单独成页；
+ *   · 页内保留**整棵子树**（页面块就是 H2/H3 节点本身，`fullHtml` 含子孙），
+ *     所以主题 H2 的正文 = 它自己的正文 + 所有 H3/H4 子树，不会重复/不漏；
+ *   · 长章拆页时，若 H2 自己带正文（本批数据里没有），只在第一组前挂一个
+ *     `isSelf` 块：只摘 H2 标题作页头，其正文仍留在第一页开头，不丢内容。
+ */
+function splitByChapter(tree, budget = CHAPTER_BUDGET) {
+  const out = []
+  /* md 源的 tree 恒为单 H1（文档名），章节 = 它的 H2 子节点；多 H1 源不配这个 mode。 */
+  const chapters = tree.length === 1 && tree[0].level === 1 ? tree[0].children : tree
+
+  for (const ch of chapters) {
+    const chapterCost = screens(ch.chars ?? 0, ch.imgPx ?? 0)
+    const units = ch.children ?? []
+    /* 不超预算，或没有可再分组的子标题：整章一页（H2 是主题）。 */
+    if (chapterCost <= budget || units.length === 0) {
+      out.push({ blocks: [ch], chars: ch.chars, imgPx: ch.imgPx, cost: chapterCost, crumbs: [] })
+      continue
+    }
+
+    /* 长章：按 H3（H2 的直接子节点）顺序贪心分组，单组 ≤ budget；单个 H3 超预算就自成一页。 */
+    const chunks = []
+    let cur = []
+    let curChars = 0
+    let curImgPx = 0
+    for (const u of units) {
+      const nextCost = screens(curChars + (u.chars ?? 0), curImgPx + (u.imgPx ?? 0))
+      if (cur.length && nextCost > budget) {
+        chunks.push({ units: cur, chars: curChars, imgPx: curImgPx })
+        cur = []
+        curChars = 0
+        curImgPx = 0
+      }
+      cur.push(u)
+      curChars += u.chars ?? 0
+      curImgPx += u.imgPx ?? 0
+    }
+    if (cur.length) chunks.push({ units: cur, chars: curChars, imgPx: curImgPx })
+
+    for (let i = 0; i < chunks.length; i++) {
+      const ck = chunks[i]
+      const blocks = []
+      let chars = ck.chars
+      let imgPx = ck.imgPx
+      const hasOwnBody = (ch.ownChars ?? 0) > 0 || (ch.ownImages ?? 0) > 0
+      if (i === 0 && hasOwnBody) {
+        blocks.push(toLeaf(ch, { isSelf: true }))
+        chars += ch.ownChars ?? 0
+        imgPx += ch.ownImgPx ?? 0
+      }
+      blocks.push(...ck.units)
+      out.push({
+        blocks,
+        chars,
+        imgPx,
+        cost: screens(chars, imgPx),
+        /* H2 是这一组的祖先：左栏 H2 分组头 / 面包屑。docs 文档名（H1）由页构造处过滤。 */
+        crumbs: [stripInline(ch.title)],
+      })
+    }
+  }
+  return out
+}
+
+/**
  * 贪心装箱：整块塞得下就与后面的块继续凑；塞不下且还有更深的层级可下钻，就先收尾当前页、
  * 再对子块递归。下钻时**父块自己的标题与正文**会并进第一个子页（而不是自己单开一页），
  * 所以既不会丢掉章节标题，也不会多出一堆"0 屏"的空页。
@@ -1006,10 +1106,10 @@ function decoratePageImages(html) {
   )
 }
 
-/** 给标题打上 doc-hN 类、保留/生成 id；**不输出 `#` 锚点**（见文件头第 3 条）。 */
+/** 给标题（h1–h6）打上 doc-hN 类、保留/生成 id；**不输出 `#` 锚点**（见文件头第 3 条）。 */
 function decorateHeadings(html, used) {
   const toc = []
-  const out = html.replace(/<h([1-4])([^>]*)>([\s\S]*?)<\/h\1>/g, (_m, lvl, attrs, inner) => {
+  const out = html.replace(/<h([1-6])([^>]*)>([\s\S]*?)<\/h\1>/g, (_m, lvl, attrs, inner) => {
     const text = stripInline(inner)
     const level = Number(lvl)
     let id = (attrs.match(/\bid="([^"]*)"/) ?? [])[1] || slugify(text)
@@ -1035,7 +1135,7 @@ function decorateHeadings(html, used) {
  */
 function dropLeadingHeadings(html, n) {
   let out = html
-  for (let i = 0; i < n; i++) out = out.replace(/<h[1-4][^>]*>[\s\S]*?<\/h[1-4]>\s*/, '')
+  for (let i = 0; i < n; i++) out = out.replace(/<h[1-6][^>]*>[\s\S]*?<\/h[1-6]>\s*/, '')
   return out
 }
 
@@ -1045,6 +1145,7 @@ const warnings = []
 const parsed = new Map()
 
 /* --- 1) 解析所有源 → 块树 --- */
+let nodeSeq = 0
 for (const src of SOURCES) {
   const abs = join(root, 'docs', src.file)
   if (!existsSync(abs)) {
@@ -1091,7 +1192,9 @@ for (const src of SOURCES) {
       //    漏掉这一行时，md 源的页面里**一个标题都没有** —— 正文糊成一片，
       //    右栏大纲也空（只剩合成的那条「回到本篇开头」）。实测踩过。
       const heading = `<h${s.level} id="${escapeAttr(id)}">${inline(s.title)}</h${s.level}>`
-      return makeBlock(s.level, s.title, `${heading}\n${body}`, id)
+      const node = makeBlock(s.level, s.title, `${heading}\n${body}`, id)
+      node._nid = `${src.id}#${nodeSeq++}`
+      return node
     })
     const tree = buildTree(nodes)
     accumulate(tree)
@@ -1136,10 +1239,13 @@ for (const src of SOURCES) {
     continue
   }
   const budget = src.split?.budget ?? DEFAULT_BUDGET
+  const mode = src.split?.mode ?? 'pack'
   const packed =
-    src.split?.mode === 'per-heading'
-      ? splitByNumberedHeading(tree, budget)
-      : mergeSmall(pack(tree, src.split?.levels ?? [2, 3], budget, 0, []), budget)
+    mode === 'chapter'
+      ? splitByChapter(tree, src.split?.chapterBudget ?? CHAPTER_BUDGET)
+      : mode === 'per-heading'
+        ? splitByNumberedHeading(tree, budget)
+        : mergeSmall(pack(tree, src.split?.levels ?? [2, 3], budget, 0, []), budget)
   /**
    * 「文档标题」那一层不进左栏。
    *
@@ -1185,6 +1291,8 @@ for (const src of SOURCES) {
       prereqId: idx === 0 ? (src.prereq ?? null) : null,
       status: 'ready',
       blocks: p.blocks,
+      /* 仅构建期使用（不进 manifest）：后面渲染时要据此把节点映射到最终标题 id，生成旧链 alias */
+      _mode: mode,
       stats: {
         chars: p.chars,
         images: p.blocks.reduce((a, b) => a + (b.images ?? 0), 0),
@@ -1283,6 +1391,15 @@ function unwrapFiguresFromParagraphs(html) {
 }
 
 const usedIds = new Set()
+/**
+ * 旧页 alias 的原料（仅内存，不进 manifest）：
+ *   node `_nid` → 最终渲染页；
+ *   node `_nid` → `decorateHeadings` 实际分配给它的标题 id（含全局去重后的 `-2` 后缀）。
+ * 章级合页后同一个源里“旧页主题”变成页内标题，旧 page id → 新页 id + 新标题 id
+ * 必须靠节点身份映射，不能拿旧 id 直接猜（`1-文件` 的全局去重就是反例）。
+ */
+const nodePage = new Map()
+const nodeHeadingId = new Map()
 for (const p of pages) {
   if (!p.blocks) continue
   /**
@@ -1320,6 +1437,34 @@ for (const p of pages) {
   // ⚠️ 用 fullHtml（含子孙），不是 ownHtml —— 原因见 fullHtml 的注释
   const { html, toc } = decorateHeadings(raw, usedIds)
   /**
+   * 章级页（`split.mode === 'chapter'`）：页面 HTML 里的标题顺序 = 节点前序，
+   * 每个节点恰有一个标题 → 与 decorateHeadings 的 toc（同顺序）一一对应。
+   * 记录节点 → 页 / 最终标题 id，供后面把旧页主题映射到新页内标题（含 `-2` 去重）。
+   */
+  if (p._mode === 'chapter') {
+    const ordered = []
+    const walk = (n) => {
+      ordered.push(n)
+      for (const c of n.children ?? []) walk(c)
+    }
+    for (const b of p.blocks) walk(b)
+    if (ordered.length !== toc.length) {
+      warnings.push({
+        title: `[alias] 标题节点数不一致 ${p.source}/${p.title}：nodes=${ordered.length}, toc=${toc.length}`,
+        chars: 0,
+        images: 0,
+        cost: 0,
+      })
+    } else {
+      ordered.forEach((n, i) => {
+        if (n._nid) {
+          nodePage.set(n._nid, p)
+          nodeHeadingId.set(n._nid, toc[i].id)
+        }
+      })
+    }
+  }
+  /**
    * ⚠️ 按**页**给配图打加载优先级，必须在这里（装箱之后、本页内容定稿之时）。
    *    放在 `makeFigure` 里是错的：那一步按**源**计数，而一个源会被切成十几页 ——
    *    详见 `decoratePageImages` 顶部注释（实测 119 页拿不到高优先级）。
@@ -1329,7 +1474,11 @@ for (const p of pages) {
    * 大纲仍从**主题标题之下**开始：主题标题就是本页标题，列进大纲会与页首那条 `doc-top` 重复。
    * 所以这里比正文多跳过一条。
    */
-  p.toc = [{ id: 'doc-top', label: p.title, level: 1 }, ...toc.slice(dropCount + 1).filter((t) => t.level <= 3)]
+  /**
+   * 章级页的页内目录必须覆盖 H3/H4（以及 H5）：从主题标题之下开始，不再按 level 截断。
+   * 主题标题 = 本页标题（`doc-top`），列进目录会重复，所以从 `dropCount + 1` 开始。
+   */
+  p.toc = [{ id: 'doc-top', label: p.title, level: 1 }, ...toc.slice(dropCount + 1)]
   p.allIds = new Set(toc.map((t) => t.id))
   // 被去掉的标题仍要能被 `./x.md#锚点` 定位到本页（运行时找不到就回落到页首）
   p.droppedIds = toc.slice(0, dropCount).map((t) => t.id)
@@ -1432,6 +1581,72 @@ for (const p of pages) {
   if (dropped.length) console.log('  纯标题页已收掉 %d 张：%s', dropped.length, dropped.join('、'))
 }
 
+/* --- 5.5) 旧 UE 页 URL → 章级页 alias（旧链接兼容） ---
+ *
+ * 旧站点有 138 个 UE 页（每个 H3/H4 一页）。章级合页后这些 URL 都不再是“页”，但用户收藏、
+ * 外链、旧消息里的 `#/docs/theory/<旧页 id>` 不能死。alias 用**旧的 per-heading 规则**
+ * 在内存里重现旧页清单（不依赖任何外部备份），再按节点身份（`_nid`）找它落进的新页
+ * 与最终标题 id（含全局去重后的 `-2` 后缀）。
+ *
+ * ⚠️ 不能拿“旧页 id == 旧标题 slug”直接当新锚点：
+ *    · `1-文件` 旧页是界面进阶的「1. 文件」；合并后界面基础章里的同名 H3 会先占用
+ *      `1-文件`，界面进阶的标题变成 `1-文件-2` —— 必须映射到 `-2` 这个实际 id。
+ *    · `3-窗口-2` 等旧页 id 来自旧的分区级去重；同样用节点身份而不是字符串猜。
+ * ⚠️ 旧 UE 页正文当时没有 heading id（topic 被 dropLeadingHeadings 摘掉，toc 只有 doc-top），
+ *    所以旧 `?s=` 实际只有 `doc-top`/旧页 id 两种；前端对旧页带 `?s=` 时优先保留新页里
+ *    真实存在的 id，否则落到本 alias 的 anchor（旧主题标题在新页里的位置）。
+ */
+const aliases = {}
+{
+  const legacyPages = []
+  const seenLegacy = new Set()
+  for (const src of SOURCES) {
+    if (src.split?.mode !== 'chapter') continue
+    const entry = parsed.get(src.id)
+    const tree = entry?.tree ?? []
+    if (!tree.length) continue
+    /* 与上面的源级占位判定一致：纯标题占位（FPS）在旧构建里走 pending 分支，不参与切页。 */
+    const totalChars = tree.reduce((a, n) => a + n.chars, 0)
+    const totalImages = tree.reduce((a, n) => a + n.images, 0)
+    if (totalChars < 40 && totalImages === 0) continue
+    /* 旧构建里每个单 H1 源都会先产出一张「纯文档标题页」，随后被 drop 循环删掉。
+       重现旧页 id（含 old dedupe）时它仍要占 `seen`，但不能出现在 alias 里。 */
+    const legacyDocTitle = tree.length === 1 ? stripInline(tree[0].title) : null
+    const legacyPacked = splitByNumberedHeading(tree, DEFAULT_BUDGET)
+    for (const p of legacyPacked) {
+      const tb = p.blocks.find((b) => !b.isSelf) ?? p.blocks[0]
+      /* 旧解析器只认 H1–H4：H5（blueprint-base 的 `##### Actor组件类型`）当时是 H4 页内的
+         字面段落，不是页。现在解析器认 H5 了，重现旧页时要把 H5+ 主题页滤掉，否则会多出
+         一条旧清单里不存在的 alias（`actor组件类型`）。 */
+      if ((tb.level ?? 0) > 4) continue
+      const title = stripInline(tb.title)
+      const base = slugify(title)
+      let oid = base
+      let n = 2
+      while (seenLegacy.has(`${src.section}/${oid}`)) oid = `${base}-${n++}`
+      seenLegacy.add(`${src.section}/${oid}`)
+      if (legacyDocTitle && title === legacyDocTitle) continue
+      legacyPages.push({ section: src.section, source: src.id, oldId: oid, title, nid: tb._nid })
+    }
+  }
+  if (process.env.DOCS_DEBUG_ALIAS === '1') console.log('  [debug] legacy pages:', JSON.stringify(legacyPages))
+  const unresolved = []
+  for (const r of legacyPages) {
+    const target = nodePage.get(r.nid)
+    const anchor = nodeHeadingId.get(r.nid)
+    if (!target || !anchor) {
+      unresolved.push(`${r.section}/${r.oldId}（${r.title}）`)
+      continue
+    }
+    aliases[`${r.section}/${r.oldId}`] = { page: target.id, anchor, title: r.title, source: r.source }
+  }
+  if (unresolved.length) {
+    console.error(`[docs] 旧页 alias 未解析 ${unresolved.length} 条：${unresolved.slice(0, 10).join('、')}`)
+    throw new Error('旧页 alias 生成失败：有旧页主题节点没有落进任何章级页')
+  }
+  console.log(`  旧页 alias：${Object.keys(aliases).length} 条（${legacyPages.length} 个旧 UE 页 → 新页 + ?s= 标题锚点）`)
+}
+
 /* --- 6) 回填文档互链 --- */
 for (const src of SOURCES) {
   const entry = parsed.get(src.id)
@@ -1474,11 +1689,18 @@ for (const src of SOURCES) {
      *    就是为了这个，页内定位必须补上。
      */
     const anchor = hash ? decodeURIComponent(hash) : null
+    /**
+     * ⚠️ `anchorPage` / `allIds` / `?s=` 里用的都是**标题 slug**，不是标题原文。
+     *    旧版只在查表时 slugify，`needAnchor` 却拿原文与 `allIds` 比 → 永远 false，
+     *    于是“标题在自己页内”的互链一律不带 `?s=`、只落到页顶（章级合页后大量出现）。
+     *    现在统一用 `anchorId`（slug）查表、判断与写地址栏。
+     */
+    const anchorId = anchor ? slugify(anchor) : null
 
     if (process.env.TRACE_A === '1' && anchor && src.id === 'ue5-window-base') {
-      const key = `${target}#${slugify(anchor)}`
+      const key = `${target}#${anchorId}`
       console.log('A target=%s rawAnchor=%j slug=%j keyHit=%s keys=%j',
-        target, anchor, slugify(anchor), anchorPage.has(key) ? anchorPage.get(key).id : 'NO',
+        target, anchor, anchorId, anchorPage.has(key) ? anchorPage.get(key).id : 'NO',
         [...anchorPage.keys()].filter((k) => k.startsWith(target + '#')).slice(0, 6))
     }
     /**
@@ -1507,10 +1729,10 @@ for (const src of SOURCES) {
      *    （实测：`新增前置操作` 里那条本该落到「5. 实现角色移动」，却落到了文档第一页）。
      */
     const page =
-      (anchor &&
-        (anchorPage.get(`${target}#${slugify(anchor)}`) ||
+      (anchorId &&
+        (anchorPage.get(`${target}#${anchorId}`) ||
           /* 宽松兜底：去掉序号前缀再找（`自助答疑方法` → `2. 自助答疑方法`）；撞键时值为 null，视为找不到 */
-          anchorLoose.get(`${target}#${NO_NUM(slugify(anchor))}`))) ||
+          anchorLoose.get(`${target}#${NO_NUM(anchorId)}`))) ||
       readyList[0] ||
       null
     if (!page) {
@@ -1518,8 +1740,8 @@ for (const src of SOURCES) {
       return `<a class="doc-link" href="#/docs/${list[0].section}">${label}</a>`
     }
     /* 目标锚点就是这一页的主题 → 不必再带页内锚点（`doc-top` 与主题标题是同一位置） */
-    const needAnchor = anchor && page.allIds?.has(anchor) && slugify(page.title) !== anchor
-    return `<a class="doc-link" href="#/docs/${page.section}/${encodeURIComponent(page.id)}${needAnchor ? `?s=${encodeURIComponent(anchor)}` : ''}">${label}</a>`
+    const needAnchor = anchorId && page.allIds?.has(anchorId) && slugify(page.title) !== anchorId
+    return `<a class="doc-link" href="#/docs/${page.section}/${encodeURIComponent(page.id)}${needAnchor ? `?s=${encodeURIComponent(anchorId)}` : ''}">${label}</a>`
   })
   for (const p of pages) {
     if (p.source !== src.id || !p.content) continue
@@ -1638,6 +1860,7 @@ for (const s of SECTIONS) {
   }
 }
 
+const chapterSourceIds = SOURCES.filter((s) => s.split?.mode === 'chapter').map((s) => s.id)
 const manifest = {
   _note: '由 scripts/build-docs.mjs 生成，请勿手改，也不进 git（见 .gitignore）。源在 docs/<区>/source/。',
   /**
@@ -1648,6 +1871,16 @@ const manifest = {
    * 否则"故意不渲染"和"不小心丢了"在自检里长得一模一样。
    */
   docTitles,
+  /**
+   * 旧 UE 页 URL 兼容表：`<section>/<旧页 id>` → `{ page, anchor, title, source }`。
+   * 前端在 `#/docs/<区>/<旧页 id>[?s=旧锚点]` 命中时，用 `history.replaceState` 规范化为
+   * `#/docs/<区>/<新页 id>?s=<新标题 id>`；刷新/直开/前进后退都只看这一张表，不依赖构建产物。
+   * 键 = 旧页 id（可能也等于某个新页 id；那时新页优先，页面本身已正确）。
+   */
+  aliases,
+  /** 章级合页阈值 / 参与源（check-docs 用来区分 UE 的 10 屏阈值与论文的 4 屏阈值）。 */
+  chapterBudget: CHAPTER_BUDGET,
+  chapterSources: chapterSourceIds,
   sections: SECTIONS.map((s) => {
     const list = manifestPages.filter((p) => p.section === s.id)
     return {
@@ -1668,7 +1901,7 @@ writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
 const ready = manifestPages.filter((p) => p.status === 'ready')
 if (!QUIET) {
   console.log('')
-  console.log(`文档区构建完成 · 预算 ${DEFAULT_BUDGET} 屏/页（手机口径：1 屏 ≈ 440 字）`)
+  console.log(`文档区构建完成 · 论文预算 ${DEFAULT_BUDGET} 屏/页；UE 章级合页（长章阈值 ${CHAPTER_BUDGET} 屏）（手机口径：1 屏 ≈ 440 字）`)
   console.log('')
   for (const s of manifest.sections) {
     const list = manifestPages.filter((p) => p.section === s.id)
@@ -1682,7 +1915,7 @@ if (!QUIET) {
         lastChapter = p.chapter
       }
       const bar = '█'.repeat(Math.min(24, Math.round(p.stats.screens)))
-      const flag = p.stats.screens > DEFAULT_BUDGET ? '  ⚠ 超预算' : ''
+      const flag = p.stats.screens > (chapterSourceIds.includes(p.source) ? CHAPTER_BUDGET : DEFAULT_BUDGET) ? '  ⚠ 超阈值' : ''
       console.log(
         `      ${String(p.order).padStart(2, '0')}  ${p.title}  —  ${p.stats.screens} 屏 · ${p.stats.chars} 字 · ${p.stats.images} 图  ${bar}${flag}`,
       )
@@ -1693,9 +1926,9 @@ if (!QUIET) {
   console.log(
     `  合计 ${ready.length} 篇 · 平均 ${avg.toFixed(1)} 屏/篇 · 正文 ${ready.reduce((a, p) => a + p.stats.chars, 0)} 字 · 图 ${ready.reduce((a, p) => a + p.stats.images, 0)} 张`,
   )
-  const over = ready.filter((p) => p.stats.screens > DEFAULT_BUDGET)
+  const over = ready.filter((p) => p.stats.screens > (chapterSourceIds.includes(p.source) ? CHAPTER_BUDGET : DEFAULT_BUDGET))
   if (over.length) {
-    console.log(`  超预算 ${over.length} 篇（单块拆不动 —— 原文这一节里没有子标题，补几个 ### 就能继续拆）：`)
+    console.log(`  超阈值 ${over.length} 篇（论文 ${DEFAULT_BUDGET} 屏 / UE 长章 ${CHAPTER_BUDGET} 屏；单块拆不动时只能保留）：`)
     for (const o of over) {
       console.log(`    · [${o.section}] ${o.chapter} › ${o.title} — ${o.stats.screens} 屏 / ${o.stats.chars} 字 / ${o.stats.images} 图`)
     }
@@ -1749,5 +1982,3 @@ if (args.includes('--nav')) {
     const prose = blocks.reduce((a2, b2) => a2 + (b2.chars ?? 0) + (b2.images ?? 0), 0)
     if (prose === 0) pages.splice(i, 1)
   }
-
-

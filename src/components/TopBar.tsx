@@ -73,16 +73,32 @@ export default function TopBar() {
       if (window.scrollY === 0 && document.documentElement.scrollTop === 0) return
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
     }
+    /* Safari 从后台恢复 / 从历史记录返回时，会先把旧的滚动位置还原，再运行页面脚本；
+       scroll / resize 事件不一定补发，docs-shell 类也可能还没在第一次 effect 时打上。
+       pageshow 与 visibilitychange 覆盖“挂起恢复 + bfcache”，rAF 再兜一次首帧后的时序。 */
+    const pinAfterRestore = () => {
+      pin()
+      requestAnimationFrame(pin)
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') pinAfterRestore()
+    }
     window.addEventListener('scroll', pin, { passive: true })
     window.addEventListener('resize', pin)
+    window.addEventListener('pageshow', pinAfterRestore)
+    document.addEventListener('visibilitychange', onVisibilityChange)
     // Safari 的地址栏收放只反映在 visualViewport 上，不会触发 window 的 scroll
     const vv = window.visualViewport
     vv?.addEventListener('resize', pin)
     vv?.addEventListener('scroll', pin)
     pin()
+    const firstFrame = requestAnimationFrame(pin)
     return () => {
+      cancelAnimationFrame(firstFrame)
       window.removeEventListener('scroll', pin)
       window.removeEventListener('resize', pin)
+      window.removeEventListener('pageshow', pinAfterRestore)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
       vv?.removeEventListener('resize', pin)
       vv?.removeEventListener('scroll', pin)
     }

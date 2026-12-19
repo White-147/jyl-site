@@ -1,6 +1,6 @@
 <h1 align="center">JYL Portfolio Site</h1>
 
-<p align="center">Personal job-hunting portfolio single-page app: IT comprehensive role covering data engineering, business system delivery, and Windows native desktop engineering.</p>
+<p align="center">Personal job-hunting portfolio single-page app: IT comprehensive role covering data engineering, business system delivery, Windows native desktop engineering, and game development (Unreal Engine).</p>
 
 <p align="center">
   <a href="./README.md">简体中文</a> | <a href="./README.en.md">English</a>
@@ -24,7 +24,7 @@ The site offers project filtering by direction (AI Apps / Enterprise Systems / B
 
 Live at [https://white-147.github.io/jyl-site/](https://white-147.github.io/jyl-site/). Content is driven by a SQLite database (`database/portfolio.db`) as the single source of truth; builds export it to JSON automatically, and pushing to `main` triggers GitHub Actions to build and deploy to GitHub Pages.
 
-> Note: site content and the resume stay aligned (real projects and real company names). Only compressed WebP files live in `public/`; raw originals are no longer kept in the repo or on this machine (the old archive was cleaned up in 2026-09) and should be restored from an external backup, then compressed again.
+> Note: site content and the resume stay aligned (real projects and real company names). Only compressed WebP files are deployed under `public/`; raw originals and font sources stay in the local, gitignored `materials/` directory (not committed, not required at build or runtime), while original UE screenshots live in the desktop `ue5-notes` folder. To regenerate images, watermarks or font subsets on another machine, restore these local materials from backup; do not commit `materials/`. `materials/icons/` and `materials/site/` are tracked exceptions (source icon assets and the README screenshot).
 
 ## Features
 
@@ -34,16 +34,16 @@ Live at [https://white-147.github.io/jyl-site/](https://white-147.github.io/jyl-
 - **About**: staged narrative (early / recent / daily) plus four capability-chain metric cards (data engineering, delivery, AI toolchain, UE game dev)
 - **Section navigation**: a persistent glass top bar (brand plus notes / theme / resume / back-to-top), a full-height glass rail on desktop and tablet (section nodes with a reading-progress liquid column), and a floating pill tab bar on mobile
 - **Live project previews**: each project's static frontend embedded under `public/preview/`, opened from the "Try online" action; backend-less projects show a demo banner matched to their own palette (light/dark)
-- **Docs section**: the thesis and UE notes at `#/docs`, with a **two-level rail** (document list → that document's TOC), section cover pages, heading anchors, cross-document links, image lightbox, copy-enabled body, and view transitions when switching sections or backing out
+- **Docs section**: the thesis and UE notes at `#/docs`; chapter-level pages (one H2 chapter per page; chapters over 10 mobile screens are split by H3); in-page TOC (H3/H4/H5) inline in the left rail and mobile drawer; heading anchors, cross-document links, image lightbox, copy-enabled body, previous/next chapter/section navigation and legacy UE URL compatibility
 - **Education and certificates**: a full-width school bar plus a 2x2 certificate/award grid, click to enlarge the proof image
 - **Contact**: click-to-copy email, GitHub link, and a one-click watermarked resume PDF
 - Mobile: persistent glass top bar, floating bottom tab bar, safe-area handling, single-column layout
-- **Touch interaction**: on phones and tablets the highlight follows the **scroll position** (the card you are looking at lights up, one at a time) with a separate press feedback on tap; filter chips and the docs sidebar are excluded, since a lit chip reads as a selected one; desktop keeps its mouse hover unchanged
+- **Touch interaction**: on phones and tablets the highlight follows the **scroll position** (the card you are looking at lights up, one at a time) with a separate press feedback on tap; filter chips, the docs navigation and the mobile bottom tab bar are excluded, since a lit chip reads as a selected one; the contact area lights only its outer panel, not the individual buttons; desktop keeps its mouse hover unchanged
 - Content-driven: SQLite -> JSON at build time -> bundle and deploy, so content edits never touch components
 - **Content protection**: obfuscated contact rendering with decoy addresses, iframe guards on preview pages, `robots.txt` rejecting AI-corpus crawlers, full-page diagonal watermark on the resume PDF (text layer preserved, ATS-friendly)
 - **Read-only content**: selection and copying are disabled site-wide; only the contact emails and the docs body text are whitelisted via `data-copyable`
 - **Accessibility**: WCAG 2.2 AA contrast in both themes (verified with a headless browser), lightbox focus trap and focus restore, full keyboard access, `prefers-reduced-motion` respected, print intercepted and redirected to the PDF resume
-- **Performance**: only the name font is inlined for the first screen, CJK fonts limited to three weights (400/500/700) and preloaded on demand, below-the-fold sections render lazily, infinite animations pause off-screen, desktop CLS 0
+- **Performance**: only the name font is inlined for the first screen, CJK fonts limited to three weights (400/500/700) and preloaded on demand, the first two screen-heights are pre-revealed (sections below reveal on scroll), infinite animations pause off-screen, desktop CLS 0
 
 ## Tech Stack
 
@@ -78,39 +78,42 @@ Content and presentation are fully separated: projects, skills, experience and c
 jyl-site/
 ├── database/
 │   └── portfolio.db          # SQLite content database (source of truth)
-├── MAINTAINING.md            # Engineering maintenance (coupled edits, conventions, pitfalls)
-├── materials/                # Source materials (originals, raw images, font sources; gitignored)
-├── docs/                     # Docs-section **content sources**
-│   ├── thesis/source/{md,pdf}/   # Thesis source (pandoc HTML converted from .docx)
-│   ├── theory/source/{md,pdf}/   # UE theory source (markdown notes + original PDFs)
-│   └── combat/source/{md,pdf}/   # UE practice source (markdown notes)
-├── public/
-│   ├── downloads/resume.pdf  # Site resume (overwrite with the latest version)
+├── docs/                     # Docs-section content sources (committed; pages are built from them)
+│   ├── thesis/source/thesis.html   # Thesis source (pandoc HTML converted from .docx)
+│   ├── theory/source/md/*.md       # UE theory notes (snapshots)
+│   ├── theory/source/pdf/*.pdf     # Original PDFs of the four finalized theory notes
+│   └── combat/source/md/*.md       # UE practice notes (no pdf/ directory)
+├── materials/                # Local source materials (gitignored; not required at build/runtime)
+│   ├── resumes/ certificates/ avatars/ projects/ thesis/images/  # Originals and raw images
+│   ├── fonts/                # Font source TTFs (input to subset-fonts.mjs)
+│   ├── icons/                # Source icon assets (tracked exception)
+│   └── site/hero.webp        # README hero screenshot (tracked exception)
+├── public/                   # Deploy root
+│   ├── downloads/resume.pdf  # Watermarked resume (generated by watermark_resume.py)
 │   ├── 404.html              # SPA fallback: deep-link refresh -> app entry
 │   ├── robots.txt            # Crawl policy (allow search engines, reject AI-corpus crawlers)
 │   ├── sitemap.xml           # Site structure
 │   ├── manifest.webmanifest  # Icon manifest (includes Android maskable)
 │   ├── preview/              # Embedded project previews (static bundles)
-│   ├── docs/pages/           # Generated docs pages (gitignored)
+│   ├── docs/
+│   │   ├── covers/           # Section cover images (tracked)
+│   │   ├── thesis/images/    # Thesis WebP images (tracked)
+│   │   ├── ue5/images/       # UE WebP images, grouped by topic (tracked)
+│   │   ├── pages/            # Generated docs pages (gitignored)
+│   │   └── theory/source/pdf/ # Build-time copies of original PDFs (gitignored; source under docs/)
 │   ├── favicons/             # Site icons (generated by scripts/gen_icons.py)
 │   └── images/               # All site images (flat; category by filename prefix):
 │                             #   avatar-* avatar | brand-* ornaments
 │                             #   cert-* certificates | proj-* project screenshots
-├── scripts/
-│   ├── seed-db.mjs           # JSON -> database (npm run db:seed)
-│   ├── export-db.mjs         # database -> JSON (npm run db:export)
-│   ├── subset-fonts.mjs      # Font subsetting (rerun after copy changes)
-│   ├── inline-firstscreen-fonts.mjs   # Inline first-screen fonts (runs automatically)
-│   ├── gen_icons.py          # Site icons rendered from the Liu Jian Mao Cao typeface
-│   ├── build-docs.mjs        # Docs build: split sources into pages, emit nav and manifest
-│   ├── check-docs.mjs        # Docs output self-check (missing images, dangling outline, conflicts)
-│   ├── check-anchors.mjs     # Real-browser assertions (anchor landing, subbar material, nav smoke)
-│   ├── prepare-thesis.mjs    # Thesis .docx -> HTML
-│   ├── optimize_images.py    # Compress images to WebP (thesis and UE notes)
-│   ├── encode-contact.mjs    # Contact obfuscation table generator
-│   ├── watermark_resume.py   # Full-page diagonal watermark for the resume PDF
-│   ├── polish-previews.mjs   # Inject demo banners and iframe guards into previews
-│   └── start-all.ps1 / .bat  # One-click local launcher for this site and its projects
+├── scripts/                  # 20 reproducible entry points (npm aliases in package.json)
+│   ├── seed-db.mjs / export-db.mjs / encode-contact.mjs        # DB seed/export, contact obfuscation
+│   ├── subset-fonts.mjs / inline-firstscreen-fonts.mjs         # Font subsetting and first-screen inline (fonts:subset)
+│   ├── gen_icons.py / gen-preview-icons.ps1                    # Site icons and preview-page icons
+│   ├── optimize_images.py / compress_attachments.py / watermark_resume.py  # Images, original PDFs, resume watermark
+│   ├── build-docs.mjs / check-docs.mjs / check-anchors.mjs / prepare-thesis.mjs  # Docs build/checks and thesis conversion
+│   ├── check-controls.mjs / check-deploy.mjs                   # Control contrast and live-deploy verification
+│   ├── polish-previews.mjs / sync-preview.mjs                  # Preview injection and preview sync
+│   └── start-all.ps1 / start-all.bat                           # Launch sibling demo projects (not this site)
 ├── src/
 │   ├── data/*.json           # Build data (exported from the database)
 │   ├── data/navigation.ts    # Section registry (navigation and scroll spy share it)
@@ -128,6 +131,7 @@ jyl-site/
 
 > The repository root keeps only "functional families": `src` (app source), `public` (deploy root),
 > `docs` (docs-section content sources), `materials` (source materials), `scripts`, `database`.
+> `docs/` holds sources; `public/docs/pages/` and `public/docs/*/source/` are build outputs (gitignored); `public/docs/{covers,*/images}/` are tracked static images; `materials/` is a local raw-material store, not a deploy resource.
 > Grouping rules, `.gitignore` policy and history are documented in [MAINTAINING.md](./MAINTAINING.md).
 
 ## Local Development
@@ -159,17 +163,17 @@ Two ways to edit content: change `src/data/*.json` then `npm run db:seed`, or ed
 
 ## Docs Section (Thesis, UE Theory, UE Practice)
 
-The docs section lives at `#/docs` (hash routing, no server rewrite needed) and turns two kinds of
-external sources into a readable document site: a **two-level rail** (level 1 = document list,
-level 2 = that document's TOC), section cover pages, heading anchors, click-to-zoom images
-(reusing the site lightbox), copy-enabled body text, cross-document links (optionally with a
-`#heading` anchor) and view transitions when switching sections or backing out.
-Three sections: thesis, UE theory, UE practice.
+The docs section lives at `#/docs` (hash routing, no server rewrite needed) and has three sections:
+thesis, UE theory, and UE practice.
 
-Sources live under `docs/<section>/source/` (the thesis as pandoc-generated HTML, the UE notes as
-markdown). The builder **splits each source greedily at heading level** so a long article no longer
-takes dozens of swipes to reach the end. Format constraints, workflows and verification steps are
-documented in [MAINTAINING.md](./MAINTAINING.md).
+- **Chapter-level pages**: UE theory and UE practice default to one page per H2 chapter, with H3/H4/H5 staying inside the page with their numbering, slugs and anchors. A chapter over **10 screens** (builder mobile measure) is split into H3-ordered groups. The thesis keeps its 4-screen pagination.
+- **In-page TOC & back to top**: each page keeps its visible topic heading; H3/H4/H5 TOC entries are inline in the desktop left rail and the mobile directory drawer (no right sidebar). “回到本页开头” / “Back to top of this page” is a separate action in the sticky bar (plus the drawer header), not mixed into the heading list; the current section is highlighted as you scroll.
+- **Previous / next**: page-foot navigation shows “上一章 / 下一章”, “上一节 / 下一节”, or “上一篇 / 下一篇” according to the page relationship.
+- **Legacy links**: old UE page URLs resolve through a build-time alias table to the corresponding heading anchor on the new page; an old `?s=` that no longer exists falls back to the old topic’s position on the new page. Direct open, refresh and back/forward are covered.
+
+Entry points, cross-document links (optionally with heading anchors), click-to-zoom images (reusing the site lightbox) and copy-enabled body text remain.
+Sources live under `docs/<section>/source/` (the thesis as pandoc-generated `thesis.html`, the UE notes as markdown; the four finalized UE theory PDFs are in `docs/theory/source/pdf/`; source files are unchanged). `scripts/build-docs.mjs` builds pages and the manifest into `public/docs/pages/` and `src/data/docs.json` (both gitignored).
+Format constraints, workflows and verification steps are documented in [MAINTAINING.md](./MAINTAINING.md).
 
 ## Anti-Scraping and Content Protection
 

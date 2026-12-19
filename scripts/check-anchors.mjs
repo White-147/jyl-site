@@ -166,24 +166,33 @@ const VIEWPORTS = [
 ]
 
 const manifest = JSON.parse(readFileSync(join(root, 'src', 'data', 'docs.json'), 'utf8'))
-/** 挑几页覆盖三种形态：图多的 / 纯文字的 / 论文（含 33 个代码块与 4 张数据表） */
+/**
+ * 选样（2026-12 章级合页后重写）：
+ *   · 旧的“界面基础操作 order===1”选法已经失效（旧首篇纯标题页被删 → order 从 2 起）；
+ *   · 更要紧的是旧选样 4 页 toc 只有 0–2 项，1440 下被 `outlineHidden` 整批跳过，
+ *     看起来“锚点全过”，实际页内目录一次都没测到。
+ * 现在动态挑：最长 TOC 页（15 项）、最长屏页、长章拆页、论文数据表页、论文图页。
+ * 全部要求 `toc.length > 1`（有真实页内目录），必测 1440 的页内 TOC 点击。
+ */
+const readyPages = manifest.pages.filter((p) => p.status === 'ready')
+const withToc = readyPages.filter((p) => p.toc.length > 1)
+const byToc = [...withToc].sort((a, b) => b.toc.length - a.toc.length)
+const byScreen = [...withToc].sort((a, b) => b.stats.screens - a.stats.screens)
 const TEST_PAGES = ONLY_PAGE
   ? manifest.pages.filter((p) => `${p.section}/${p.id}` === ONLY_PAGE)
   : [
-      manifest.pages.find((p) => p.chapter === '界面基础操作' && p.order === 1),
-      manifest.pages.find((p) => p.chapter === '蓝图编程基础' && p.order === 10),
-      // 论文两页：一页正文+代码块，一页数据表（论文源的 chapter 是书名，
-      // 章节名在 ancestors 里，所以按 title 选而不是按 chapter）
-      manifest.pages.find((p) => p.section === 'thesis' && p.title.includes('用户行为日志获取')),
+      byToc[0],
+      byScreen[0],
+      withToc.find((p) => p.ancestors.length > 0),
       manifest.pages.find((p) => p.section === 'thesis' && p.title.includes('数据库设计')),
-    ].filter(Boolean)
+      manifest.pages.find((p) => p.section === 'thesis' && p.title.includes('用户行为日志获取')),
+    ]
+      .filter(Boolean)
+      .filter((p, i, arr) => arr.findIndex((x) => x.section === p.section && x.id === p.id) === i)
+console.log(`  选样：${TEST_PAGES.map((p) => `${p.title}(toc=${p.toc.length},${p.stats.screens}屏)`).join(' / ')}`)
 
 const problems = []
 const report = []
-/** 「回到本篇开头」在 xl 以下没有入口而跳过的次数（不是失败，但要在报告里看得见） */
-let skippedTop = 0
-/** 右栏大纲被"标题太少就不显示"规则藏起来、因而没有入口可点的次数 */
-let skippedNoOutline = 0
 
 /** 在页面上执行一次「打开目录 → 点大纲项 → 量落点」 */
 const CLICK_ANCHOR = (anchorId) => `
@@ -191,17 +200,35 @@ const CLICK_ANCHOR = (anchorId) => `
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 };
   const sel = 'a[href*="?s=' + encodeURIComponent(${JSON.stringify(anchorId)}) + '"]';
-  let links = [...document.querySelectorAll(sel)].filter(visible);
-  if (!links.length) {
-    // 手机端大纲在抽屉里：先点开吸顶条上的入口
-    const btn = document.querySelector('[data-docs-stickybar] button');
-    if (btn) { btn.click(); await sleep(320); links = [...document.querySelectorAll(sel)].filter(visible); }
+  /* 只点“页内目录”里的链接（桌面在 aside，手机在抽屉）；正文互链可能也带 ?s=，别误点 */
+  const tocLinks = () => [...document.querySelectorAll(sel)].filter(visible)
+    .filter((a) => a.closest('aside') || a.closest('#docs-drawer'));
+  if (${JSON.stringify(anchorId)} === 'doc-top') {
+    /* 2026-12：回到本页开头已从“目录第一条”移成吸顶栏上的独立动作（桌面横栏 / 手机吸顶条）。
+       它不再藏在一个像标题的列表项里；这里直接点可见的 data-docs-top 入口来测落点。 */
+    const topLink = [...document.querySelectorAll('[data-docs-top]')].filter(visible)[0];
+    if (!topLink) return { error: '找不到可见的「回到本页开头」独立入口' };
+    topLink.click();
+  } else {
+    let links = tocLinks();
+    if (!links.length) {
+      // 手机端大纲在抽屉里：先点开吸顶条上的入口
+      const btn = document.querySelector('[data-docs-stickybar] button');
+      if (btn) { btn.click(); await sleep(320); links = tocLinks(); }
+    }
+    if (!links.length) return { error: '找不到可见的页内目录链接' };
+    links[0].click();
   }
-  if (!links.length) return { error: '找不到可见的大纲链接' };  links[0].click();
   await sleep(450);
   const el = document.getElementById(${JSON.stringify(anchorId)});
   const sticky = document.querySelector('[data-docs-stickybar]');
-  const stickyBottom = sticky && visible(sticky) ? sticky.getBoundingClientRect().bottom : 0;
+  const subbar = document.querySelector('.docs-subbar');
+  /* 桌面：吸顶横栏（.docs-subbar）；手机：吸顶「目录与大纲」条（data-docs-stickybar）。
+     两档都要算遮挡——旧断言只量手机吸顶条，1440 标题落进横栏后面也报“通过”。 */
+  const stickyBottom = Math.max(
+    sticky && visible(sticky) ? sticky.getBoundingClientRect().bottom : 0,
+    subbar && visible(subbar) ? subbar.getBoundingClientRect().bottom : 0,
+  );
   const scroller = document.getElementById('docs-scroll');
   const cs = getComputedStyle(document.documentElement);
   const offsetVar = parseFloat(cs.getPropertyValue('--docs-anchor-offset')) || 96;
@@ -268,26 +295,20 @@ for (const vp of VIEWPORTS) {
 
     const ids = page.toc.map((t) => t.id)
     /**
-     * xl 及以上、且本篇实际标题 ≤2 条时，右栏大纲**故意不渲染**（见 Docs.tsx），
-     * 而「当前页小节内联」是 xl:hidden —— 这一档确实没有任何可点的大纲入口。
-     * 这是设计如此，不是缺陷，所以这些条目跳过而不是判失败。
+     * 2026-12 起：页内目录 = 左栏当前页内联（桌面）/ 移动抽屉（<768），不再有右栏；
+     * `xl:hidden` 已去掉 → 1440 也必须有可点的页内目录入口。只有本身没有子项的页
+     * （toc 仅 doc-top）才没有页内目录可点；选样全部是 toc>1 的页。
      */
-    const outlineHidden = page.toc.length <= 3 && vp.width >= 1280
+    if (page.toc.length <= 1) {
+      report.push(`${vp.name}  ${page.chapter} › ${page.title}  无页内目录（仅 doc-top），跳过锚点`)
+      continue
+    }
     let worst = { delta: -1 }
     let covered = 0
     for (const id of ids) {
       const r = await evaluate(CLICK_ANCHOR(id))
       if (r.error) {
-        // 「回到本篇开头」只在 xl 以上的右栏里有入口；xl 以下左栏只列本页小节，页首就在视线里
-        if (id === 'doc-top' && vp.width < 1280) {
-          skippedTop++
-          continue
-        }
-        if (outlineHidden) {
-          skippedNoOutline++
-          continue
-        }
-        problems.push(`[${vp.name}] ${page.title} → #${id}：${r.error}`)
+        problems.push(`[${vp.name}] ${page.title} → #${id}：${r.error}（1440 也必须有页内目录入口）`)
         continue
       }
       if (!r.found) {
@@ -310,7 +331,7 @@ for (const vp of VIEWPORTS) {
       if (r.delta > worst.delta) worst = { delta: r.delta, id, ...r }
     }
     report.push(
-      `${vp.name}  ${page.chapter} › ${page.title}  ${ids.length} 项  最大偏差 ${worst.delta.toFixed(1)}px  被遮挡 ${covered} 项`,
+      `${vp.name}  ${page.chapter} › ${page.title}  ${ids.length} 项（含 doc-top）  最大偏差 ${worst.delta.toFixed(1)}px  被遮挡 ${covered} 项`,
     )
 
     if (WANT_SHOTS) {
@@ -320,6 +341,182 @@ for (const vp of VIEWPORTS) {
       writeFileSync(join(SHOTS, `${vp.width}-${page.section}-${page.id}.png`), Buffer.from(shot.data, 'base64'))
     }
   }
+}
+
+/* ---------- 旧 UE 页 alias / 旧 ?s= 回放 / 刷新 / 前进后退（2026-12 章级合页） ----------
+ *
+ * 旧站点 138 个 UE 页 URL（`#/docs/theory/<旧页 id>`）现在都必须：
+ *   ① 直开/刷新后由 Docs.tsx 用 `history.replaceState` 规范化到
+ *      `#/docs/<区>/<新页 id>?s=<旧主题在新页里的实际标题 id>`（不是旧 slug 盲猜）；
+ *   ② 旧的 `?s=旧页id`（旧页当年正文没有 heading id，只有这种/ doc-top）也能回放；
+ *   ③ 历史栈里不留“要再转一次的旧地址”：后退回到的是规范化后的新页，再前进到新页。
+ * 选 `1-文件`（旧页 → `一菜单栏-2#1-文件-2`，全局去重）、`3-窗口-2`、`11-功能` 等
+ * 最容易错的样例；全部 138 条的静态落点由 check-docs 逐条验。
+ */
+{
+  await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  const aliases = manifest.aliases ?? {}
+  const aliasProblems = []
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  /** 轮询到页面条件为真（页面内表达式返回 truthy），避免固定 sleep 赌加载 */
+  const waitFor = async (expr, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      const v = await evaluate(expr).catch(() => null)
+      if (v) return v
+      await sleep(120)
+    }
+    return null
+  }
+  const decodedHash = async () => evaluate('decodeURI(location.hash)')
+  const samples = [
+    'theory/1-文件',
+    'theory/3-窗口-2',
+    'theory/11-功能',
+    'theory/2-设置增强输入',
+    'theory/13-fab插件的安装',
+    'theory/1-新增映射上下文',
+    'combat/11-新增前置操作',
+  ].filter((k) => aliases[k])
+
+  for (const key of samples) {
+    const sec = key.slice(0, key.indexOf('/'))
+    const oldId = key.slice(key.indexOf('/') + 1)
+    const a = aliases[key]
+    const expected = `#/docs/${sec}/${a.page}?s=${a.anchor}`
+    await call('Page.navigate', { url: `${BASE}#/docs/${sec}/${encodeURIComponent(oldId)}` })
+    const ok = await waitFor(`(() => {
+      const h = decodeURI(location.hash);
+      const el = document.getElementById(${JSON.stringify(a.anchor)});
+      return !!document.querySelector('.doc-content') && !!el && h === ${JSON.stringify(expected)};
+    })()`)
+    if (!ok) {
+      aliasProblems.push(`${key} 直开未规范化到 ${expected}（当前 ${await decodedHash()}）`)
+      continue
+    }
+    await sleep(550)
+    const r = await evaluate(`(() => {
+      const el = document.getElementById(${JSON.stringify(a.anchor)});
+      const sc = document.getElementById('docs-scroll');
+      const expectedTop = sc.getBoundingClientRect().top + (parseFloat(getComputedStyle(sc).scrollPaddingTop) || 0);
+      const top = el.getBoundingClientRect().top;
+      return {
+        top, expectedTop, delta: Math.abs(top - expectedTop),
+        text: el.textContent.replace(/\\s+/g, '').trim(),
+        title: ${JSON.stringify(String(a.title).replace(/\s+/g, ''))},
+        atBottom: sc.scrollHeight - sc.clientHeight - sc.scrollTop < 2,
+      };
+    })()`)
+    if (r.text !== r.title) aliasProblems.push(`${key} 落点标题不符：期望「${r.title}」，实际「${r.text}」`)
+    if (r.delta > 8 && !r.atBottom) {
+      aliasProblems.push(`${key} → ${expected} 落点差 ${r.delta.toFixed(1)}px（期望 ${r.expectedTop.toFixed(0)}，实际 ${r.top.toFixed(0)}）`)
+    }
+  }
+
+  /* 旧 `?s=旧页id`（旧主题 slug）应回落到同一新标题锚点 */
+  for (const key of ['theory/1-文件', 'theory/3-窗口-2'].filter((k) => aliases[k])) {
+    const sec = key.slice(0, key.indexOf('/'))
+    const oldId = key.slice(key.indexOf('/') + 1)
+    const a = aliases[key]
+    const expected = `#/docs/${sec}/${a.page}?s=${a.anchor}`
+    await call('Page.navigate', {
+      url: `${BASE}#/docs/${sec}/${encodeURIComponent(oldId)}?s=${encodeURIComponent(oldId)}`,
+    })
+    const ok = await waitFor(`(() => {
+      return !!document.getElementById(${JSON.stringify(a.anchor)}) &&
+        decodeURI(location.hash) === ${JSON.stringify(expected)};
+    })()`)
+    if (!ok) aliasProblems.push(`旧 ?s=${oldId} 未合并到 ${expected}（当前 ${await decodedHash()}）`)
+  }
+
+  /* 刷新：规范化后的地址刷新仍是新页 + 新锚点（不会再依赖 alias 跳一次） */
+  {
+    const a = aliases['theory/1-文件']
+    const expected = `#/docs/theory/${a.page}?s=${a.anchor}`
+    await call('Page.navigate', { url: `${BASE}#/docs/theory/${encodeURIComponent('1-文件')}` })
+    const first = await waitFor(`decodeURI(location.hash) === ${JSON.stringify(expected)} && !!document.getElementById(${JSON.stringify(a.anchor)})`)
+    if (!first) aliasProblems.push(`刷新前未规范化到 ${expected}`)
+    await call('Page.reload')
+    const afterReload = await waitFor(`(() => {
+      return decodeURI(location.hash) === ${JSON.stringify(expected)} &&
+        !!document.getElementById(${JSON.stringify(a.anchor)}) &&
+        document.getElementById(${JSON.stringify(a.anchor)}).textContent.replace(/\\s+/g, '').trim() === ${JSON.stringify(a.title.replace(/\s+/g, ''))};
+    })()`)
+    if (!afterReload) aliasProblems.push(`刷新后不稳定：当前 ${await decodedHash()}`)
+  }
+
+  /* 前进/后退：旧链进入 → 规范化 → 去新页 → back 回到规范页（不是旧地址）→ forward 回新页 */
+  {
+    const a = aliases['theory/1-文件']
+    const canonical = `#/docs/theory/${a.page}?s=${a.anchor}`
+    await call('Page.navigate', { url: `${BASE}#/docs/theory` })
+    await sleep(900)
+    await evaluate(`location.hash = '#/docs/theory/' + encodeURIComponent('1-文件')`)
+    const hitOld = await waitFor(`decodeURI(location.hash) === ${JSON.stringify(canonical)} && !!document.getElementById(${JSON.stringify(a.anchor)})`)
+    if (!hitOld) aliasProblems.push(`历史栈测试：旧链未规范化（当前 ${await decodedHash()}）`)
+    await evaluate(`location.hash = '#/docs/theory/' + encodeURIComponent('三actor界面')`)
+    const hitNew = await waitFor(`decodeURI(location.hash) === '#/docs/theory/三actor界面' && !!document.querySelector('.doc-content h2')`)
+    if (!hitNew) aliasProblems.push(`历史栈测试：新页未打开（当前 ${await decodedHash()}）`)
+    await evaluate('history.back()')
+    const backOk = await waitFor(`decodeURI(location.hash) === ${JSON.stringify(canonical)} && !!document.getElementById(${JSON.stringify(a.anchor)})`)
+    if (!backOk) aliasProblems.push(`历史栈测试：back 未回到规范页 ${canonical}（当前 ${await decodedHash()}）`)
+    await evaluate('history.forward()')
+    const fwdOk = await waitFor(`decodeURI(location.hash) === '#/docs/theory/三actor界面' && !!document.querySelector('.doc-content h2')`)
+    if (!fwdOk) aliasProblems.push(`历史栈测试：forward 未回到新页（当前 ${await decodedHash()}）`)
+  }
+
+  /* 旧页 id 恰好也等于新页 id（如 `5-实现角色移动`）不能因为 alias 被再次改道 */
+  {
+    await call('Page.navigate', { url: `${BASE}#/docs/theory/${encodeURIComponent('5-实现角色移动')}` })
+    const ok = await waitFor(`decodeURI(location.hash) === '#/docs/theory/5-实现角色移动?s=5-实现角色移动' && !!document.getElementById('5-实现角色移动')`)
+    if (!ok) aliasProblems.push(`旧页 id 与新页 id 重合的样例无法打开：当前 ${await decodedHash()}`)
+  }
+
+  /* 移动端也直开一个 alias（验证 390 下同一替换/滚锚路径） */
+  await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true })
+  {
+    const a = aliases['theory/1-文件']
+    const expected = `#/docs/theory/${a.page}?s=${a.anchor}`
+    await call('Page.navigate', { url: `${BASE}#/docs/theory/${encodeURIComponent('1-文件')}` })
+    const ok = await waitFor(`decodeURI(location.hash) === ${JSON.stringify(expected)} && !!document.getElementById(${JSON.stringify(a.anchor)})`)
+    if (!ok) aliasProblems.push(`390 下旧链未规范化到 ${expected}（当前 ${await decodedHash()}）`)
+  }
+
+  for (const p of aliasProblems) problems.push(`旧页 alias / 深链：${p}`)
+  console.log('')
+  console.log(
+    `旧页 alias / 深链断言：${samples.length} 个直开样例、2 个旧 ?s=、刷新、后退/前进、同 id 旧页、390 直开 — ${aliasProblems.length ? `✗ ${aliasProblems.length} 处` : '✓ 全部通过'}`,
+  )
+}
+
+/* ---------- 页尾“上一篇/下一章/同一长章内的上一节”（2026-12 新增） ----------
+ * 章级合页后不能再只用 `sameDoc` 决定量词：同源里既有整章页，也有长章按 H3 拆出的子页。
+ * 用例覆盖：同章拆页（节）、整章之间（章）、跨文档（篇）、首/末页无按钮。 */
+{
+  await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  const cases = [
+    { hash: `#/docs/theory/${encodeURIComponent('5-实现角色移动')}`, prev: '上一节：1. 新增映射上下文', next: '下一章：三、实现视角移动' },
+    { hash: `#/docs/theory/${encodeURIComponent('二创建蓝图')}`, prev: '上一章：一、定义', next: '下一章：三、Actor界面' },
+    { hash: `#/docs/theory/${encodeURIComponent('六底边栏')}`, prev: '上一章：五、大纲视图', next: '下一篇：界面进阶操作' },
+    { hash: `#/docs/theory/${encodeURIComponent('一概况说明')}`, prev: null, next: '下一章：二、学习记录' },
+    { hash: `#/docs/theory/${encodeURIComponent('八制作第三人称角色动画')}`, prev: '上一章：七、制作第三人称运动系统', next: null },
+    { hash: `#/docs/theory/${encodeURIComponent('一菜单栏-2')}`, prev: '上一篇：界面基础操作', next: '下一章：二、视口工具栏' },
+  ]
+  const navProblems = []
+  for (const c of cases) {
+    await go(c.hash)
+    const r = await evaluate(`(() => {
+      const t = (dir) => {
+        const a = document.querySelector('[data-docs-nav="' + dir + '"]');
+        return a ? a.textContent.replace(/\\s+/g, ' ').trim() : null;
+      };
+      return { prev: t('prev'), next: t('next'), hash: decodeURI(location.hash) };
+    })()`)
+    if (r.prev !== c.prev) navProblems.push(`${c.hash} 的上一项 = ${JSON.stringify(r.prev)}，期望 ${JSON.stringify(c.prev)}`)
+    if (r.next !== c.next) navProblems.push(`${c.hash} 的下一项 = ${JSON.stringify(r.next)}，期望 ${JSON.stringify(c.next)}`)
+  }
+  for (const p of navProblems) problems.push(`页尾导航：${p}`)
+  console.log('')
+  console.log(`页尾 上一篇/下一章/上一节 断言：${cases.length} 个页面 — ${navProblems.length ? `✗ ${navProblems.length} 处` : '✓ 全部通过'}`)
 }
 
 /* ---------- 导航冒烟：分区入口 / 目录点页 / 分区切换 ---------- */
@@ -507,8 +704,42 @@ const linkProblems = []
           await new Promise(function (r) { setTimeout(r, 200); });
           if (isRendered()) { ok = true; break; }
         }
+        // 跨文档链接带 ?s= 时，滚到锚点是 html 注入后的 effect（约 60ms）再发生；
+        // 等它落定再量，否则量到的是“页顶”而不是目标标题。
+        await new Promise(function (r) { setTimeout(r, 520); });
         const after = { hash: location.hash, h1: document.querySelector('h1')?.textContent.trim() ?? '' };
-        return { label: a.textContent.trim(), before, after, rendered: ok };
+        let anchorInfo = null;
+        const dec = decodeURI(location.hash);
+        const qi = dec.indexOf('?s=');
+        if (qi >= 0) {
+          const aid = dec.slice(qi + 3);
+          const el = document.getElementById(aid);
+          if (!el) {
+            anchorInfo = { id: aid, found: false };
+          } else {
+            const sc = document.getElementById('docs-scroll');
+            const pageScrolls = sc ? sc.scrollHeight <= sc.clientHeight + 1 : true;
+            const line = pageScrolls
+              ? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--docs-anchor-offset')) || 96)
+              : sc.getBoundingClientRect().top + (parseFloat(getComputedStyle(sc).scrollPaddingTop) || 0);
+            const sub = document.querySelector('.docs-subbar');
+            const sticky = document.querySelector('[data-docs-stickybar]');
+            const vis = function (e) { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const stickyBottom = Math.max(
+              vis(sub) ? sub.getBoundingClientRect().bottom : 0,
+              vis(sticky) ? sticky.getBoundingClientRect().bottom : 0,
+            );
+            anchorInfo = {
+              id: aid,
+              found: true,
+              top: el.getBoundingClientRect().top,
+              line: line,
+              delta: Math.abs(el.getBoundingClientRect().top - line),
+              covered: el.getBoundingClientRect().top < stickyBottom - 1,
+            };
+          }
+        }
+        return { label: a.textContent.trim(), before, after, rendered: ok, anchorInfo };
       })()`)
       if (r.error) {
         linkProblems.push(`[${page.title}] 第 ${i + 1} 条互链：${r.error}`)
@@ -522,6 +753,16 @@ const linkProblems = []
         )
       } else if (!r.rendered) {
         linkProblems.push(`[${page.title}] 点「${r.label}」换页了但正文没渲染出来`)
+      }
+      if (r.anchorInfo) {
+        if (!r.anchorInfo.found) {
+          linkProblems.push(`[${page.title}] 点「${r.label}」→ ?s=${r.anchorInfo.id} 在目标页找不到锚点`)
+        } else {
+          if (r.anchorInfo.delta > 8) {
+            linkProblems.push(`[${page.title}] 点「${r.label}」→ 锚点落点差 ${r.anchorInfo.delta.toFixed(1)}px`)
+          }
+          if (r.anchorInfo.covered) linkProblems.push(`[${page.title}] 点「${r.label}」→ 锚点被吸顶条/横栏遮住`)
+        }
       }
     }
   }
@@ -642,6 +883,8 @@ const subbarProblems = []
         const sc = document.getElementById('docs-scroll');
         if (sc) sc.scrollTop = 0;
         window.scrollTo(0, 0);
+        /* 顶栏 box-shadow 有 320ms 过渡：等它走完再采样，避免在过渡起点连续两帧读到旧值就提前退出轮询。 */
+        await new Promise((res) => setTimeout(res, 450));
         await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
         const barEl = document.querySelector('header.site-bar');
         const subEl = document.querySelector('.docs-subbar');
@@ -952,8 +1195,6 @@ const collapseProblems = []
 console.log('')
 console.log('锚点跳转断言（真实浏览器）')
 for (const r of report) console.log('  ' + r)
-if (skippedTop) console.log(`  （xl 以下跳过「回到本篇开头」共 ${skippedTop} 次：那一档左栏只列本页小节，页首就在视线里）`)
-if (skippedNoOutline) console.log(`  （跳过 ${skippedNoOutline} 次：该页实际标题 ≤2 条，xl 上右栏大纲按设计不显示）`)
 console.log('')
 console.log('导航冒烟')
 for (const s of smoke) console.log(`  ${s.ok ? '✓' : '✗'} ${s.label}${s.ok ? '' : `（得到 ${JSON.stringify(s.got)}，期望 ${JSON.stringify(s.expect)}）`}`)

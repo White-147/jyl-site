@@ -56,7 +56,7 @@ export default function MobileTabBar() {
           实测 tab 左边界亮度跳变 +75.9、右边界 +45.2；修法见 `index.css` 的 `.mobile-tab-active`。
           （本组件曾试过 `glass-panel-sides-off` 去掉左右边框，那会让 Tab Bar 丢掉顶部那条受光边，
             与底部 Tab Bar 的玻璃语言不一致，已回退 —— 不要再往这个方向改。） */}
-      <div className="glass-panel pointer-events-auto mx-auto flex max-w-md items-stretch justify-around overflow-hidden rounded-2xl">
+      <div className="glass-panel mobile-tabbar-panel pointer-events-auto mx-auto flex max-w-md items-stretch justify-around overflow-hidden rounded-2xl">
         {tabs.map((tab) => {
           const isActive = active === tab.id
           return (

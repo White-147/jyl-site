@@ -8,6 +8,14 @@ import Lightbox from './Lightbox'
 const manifest = docsData as DocsManifest
 const SECTIONS = manifest.sections
 const PAGES = manifest.pages
+/**
+ * 旧 UE 页 URL 兼容表（由 build-docs 写进 docs.json）。
+ * 键 = `<分区>/<旧页 id>`；值 = 新页 id + 该旧页主题在新页里的**实际**标题 id
+ * （含全局去重后的 `1-文件-2` 等）——不是旧标题 slug 本身，不能靠猜。
+ * 1440/390、刷新、直开、前进后退都要走同一条替换路径，见下面的 aliasResolved effect。
+ */
+type DocAlias = { page: string; anchor?: string | null; title?: string; source?: string }
+const ALIASES = (manifest as unknown as { aliases?: Record<string, DocAlias> }).aliases ?? {}
 
 /**
  * 锚点落点与顶栏之间再留的呼吸间隙（px）。
@@ -267,6 +275,19 @@ function pageTip(p: DocPage): string {
   return rest.length ? `${head}\n还包含：${rest.join('、')}` : head
 }
 
+/**
+ * 页尾导航的量词：
+ *   · 跨文档 → 篇；
+ *   · 同源但跨章（或任一端是整章页）→ 章；
+ *   · 同一长章内的拆分页之间 → 节。
+ * 章级合页后“下一篇/下一章/下一节”混用会错位，所以按页面关系算而不是只看 sameDoc。
+ */
+function navKind(from: DocPage, to: DocPage): '篇' | '章' | '节' {
+  if (from.source !== to.source) return '篇'
+  if (from.ancestors.length === 0 || to.ancestors.length === 0) return '章'
+  return from.ancestors[0] === to.ancestors[0] ? '节' : '章'
+}
+
 interface Props {
   section?: string
   pageId?: string
@@ -311,7 +332,42 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
    * 去掉回落之后，"没有当前页"成为一个**真实状态**：
    *   左栏自然退回一级（`navDepth` 初值本就是 `pageId ? 2 : 1`），正文区显示分区封面 + 文本。
    */
-  const current = pages.find((p) => p.id === pageId)
+  /**
+   * 当前页 + 旧页 alias 解析：
+   *   · 页面 id 直接命中新页 → 正常；
+   *   · 命中不到但 manifest.aliases 有旧页 → 用 alias 的 page 作为当前页；
+   *   · 旧 URL 的 `?s=`：若它在新页里真实存在（doc-top / 新标题 id）就保留，
+   *     否则落到 alias.anchor（旧页主题在新页里的实际标题 id）。
+   *     旧 UE 页当年正文没有标题 id（topic 被摘、toc 只有 doc-top），所以后者覆盖了
+   *     旧 `?s=旧页id`/旧 `?s=旧标题` 的调用方式。
+   */
+  const rawPage = pages.find((p) => p.id === pageId)
+  const aliasEntry = pageId ? ALIASES[`${section.id}/${pageId}`] : undefined
+  const aliasTarget = aliasEntry ? pages.find((p) => p.id === aliasEntry.page) : undefined
+  const current = rawPage ?? aliasTarget
+  /**
+   * alias 生效条件：
+   *   · 旧页 id 不在新页里 → 用 alias 的 target；
+   *   · 旧页 id 恰好也等于新页 id（如 `5-实现角色移动`、`1-新增映射上下文`）→ 页面本身已对，
+   *     但仍按 alias 规范化到 `?s=<旧主题在新页里的实际标题 id>`（旧链接地址一致、可回放）；
+   *     ⚠️ 若同 id 但 alias 指向别的页（冲突），不接管新页，check-docs 会拦这种冲突。
+   */
+  const aliasResolved = !!current && !!aliasEntry && (!rawPage || rawPage.id === aliasEntry.page)
+  const resolvedAnchor = (() => {
+    if (!aliasResolved) return anchor
+    if (anchor === 'doc-top') return 'doc-top'
+    if (anchor && current?.toc.some((t) => t.id === anchor)) return anchor
+    return aliasEntry?.anchor ?? undefined
+  })()
+  /**
+   * 页尾「上一篇/下一篇」的数据源：与清单同序的 ready 页（跳过待导入占位）。
+   * 不用 `current.next.sameDoc` 一个布尔猜量词——章级合页后同源里既有“下一章”也有
+   * “同一长章拆出来的下一节”，用 `navKind()` 按页面关系算；跨文档才叫“篇”。
+   */
+  const readyPages = useMemo(() => pages.filter((p) => p.status === 'ready'), [pages])
+  const currentPos = current ? readyPages.findIndex((p) => p.id === current.id) : -1
+  const prevTarget = currentPos > 0 ? readyPages[currentPos - 1] : null
+  const nextTarget = currentPos >= 0 ? (readyPages[currentPos + 1] ?? null) : null
 
   /**
    * 折叠状态。**默认全部展开**（用户明确要求），折叠只是一个可选动作。
@@ -666,6 +722,27 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
     setActiveAnchor('')
   }, [current?.id])
 
+  /**
+   * 旧页 URL 规范化（旧 UE 页 → 章级页 + `?s=`）：
+   *   `#/docs/theory/1-文件` → `#/docs/theory/一菜单栏-2?s=1-文件-2`
+   * 用 `replaceState` 而不是 push：不给后退栈塞一条会再次重定向的旧地址。
+   *   · 刷新：地址已是规范形 → 直接命中新页，不再需要 alias；
+   *   · 直开旧链：首次渲染即按 alias 的 current 渲染，绘制前就替换地址、滚到新锚点；
+   *   · 前进/后退：历史里只有规范地址，回来的是新页而不是要再转一次的旧页。
+   * `?s=` 若本身在新页里存在（doc-top / 新标题 id）优先保留；否则落旧主题的 alias anchor。
+   */
+  useEffect(() => {
+    if (!aliasResolved || !current) return
+    const want = docsHref(section.id, current.id, resolvedAnchor)
+    let have = ''
+    try {
+      have = decodeURI(window.location.hash)
+    } catch {
+      have = window.location.hash
+    }
+    if (have !== want) history.replaceState(history.state, '', want)
+  }, [aliasResolved, current?.id, resolvedAnchor, section.id])
+
   // 手机端抽屉：锁背景滚动 + ESC 关闭 + 打开时焦点移入（与 Lightbox 同一套无障碍口径）
   useEffect(() => {
     if (!navOpen) return
@@ -766,7 +843,7 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
     [goToAnchor],
   )
 
-  // 大纲高亮（rAF 节流，读的是 h2/h3 的视口位置）
+  // 大纲高亮（rAF 节流，读的是 h1–h6 的视口位置；主题标题本身归 doc-top，不在目录里高亮）
   useEffect(() => {
     if (loading || !html) return
     let raf = 0
@@ -774,12 +851,17 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
       cancelAnimationFrame(raf)
       raf = requestAnimationFrame(() => {
         const line = anchorLineTop()
-        const headings = Array.from(contentRef.current?.querySelectorAll<HTMLElement>('h1[id],h2[id],h3[id]') ?? [])
+        const headings = Array.from(
+          contentRef.current?.querySelectorAll<HTMLElement>('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]') ?? [],
+        )
         let best = ''
         for (const el of headings) {
           if (el.getBoundingClientRect().top <= line + 6) best = el.id
           else break
         }
+        /* 首标题 = 页面主题（不在 toc 里）；在页顶时清空高亮，当前页本身仍由左侧页树胶囊点亮。
+           「回到本页开头」已经移出目录，成为吸顶栏上的独立动作，不再参与 aria-current。 */
+        if (!best || best === headings[0]?.id) best = ''
         setActiveAnchor(best)
       })
     }
@@ -796,11 +878,12 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
   }, [loading, html, current?.id, anchorLineTop])
 
   // 深链：`?s=<heading id>` → 滚到该标题。放在 scrollToAnchor 定义**之后**（否则 TS2448）。
+  // 旧页 alias 的 `?s=` 已在上面的 resolvedAnchor 里换成新页实际标题 id，这里统一消费。
   useEffect(() => {
-    if (!anchor || loading || !html) return
-    const t = window.setTimeout(() => scrollToAnchor(anchor), 60)
+    if (!resolvedAnchor || loading || !html) return
+    const t = window.setTimeout(() => scrollToAnchor(resolvedAnchor), 60)
     return () => window.clearTimeout(t)
-  }, [anchor, loading, html, scrollToAnchor])
+  }, [resolvedAnchor, loading, html, current?.id, scrollToAnchor])
 
   /**
    * 内容区点击委托：图片开灯箱、**纯页内锚点**走滚动 + 写回 hash。
@@ -952,6 +1035,34 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
   )
 
   /**
+   * 回到本页开头：**独立动作**，不再伪装成页内目录的第一条标题。
+   * 桌面挂在 `.docs-subbar` 右端、手机挂在 `目录与大纲` 吸顶条上、抽屉头部再放一份；
+   * 页内目录本身只列真正的 H1–H6 标题。点击仍走 `goToAnchor('doc-top')`（写回 ?s=、滚动、清高亮）。
+   */
+  const backToTopLink = (fromDrawer = false) => {
+    if (!current) return null
+    return (
+      <a
+        data-docs-top
+        href={docsHref(current.section, current.id, 'doc-top')}
+        title="回到本页开头"
+        data-scroll-lit="off"
+        onClick={(e) => {
+          e.preventDefault()
+          if (fromDrawer) goToAnchorFromDrawer('doc-top')
+          else goToAnchor('doc-top')
+        }}
+        className="glass-chip glass-lit inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors md:h-8 md:px-3"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0 text-brand-700 dark:text-brand-200" aria-hidden="true">
+          <path d="M12 19V5M5 12l7-7 7 7" />
+        </svg>
+        回到本页开头
+      </a>
+    )
+  }
+
+  /**
    * 导航树的渲染（源 → 分组 → 页 → 当前页的小节）。左栏与手机抽屉共用同一段 JSX。
    *
    * ⚠️ **三级的主次是刻意倒过来的**（用户 2026-09 反馈「文件内的标题比文件本身还显眼」）：
@@ -1072,15 +1183,19 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
             )}
           </div>
 
-          {/* 当前页的小节内联在它下面（拆分后页标题只取得下"第一个小节"，同页的其他小节否则在左栏看不到）。
-              ⚠️ `xl:hidden`：xl 及以上右栏已有「本篇大纲」，两处同时列同一份清单是重复。 */}
+          {/* 当前页的页内目录内联在它下面（左栏 + 手机抽屉共用；右栏已删除）。
+              · 2026-12 章级合页后 TOC 覆盖 H3/H4/H5，这里是页内目录的唯一入口；
+              · ⚠️ 去掉旧 `xl:hidden`：它假设“xl 以上右栏已有大纲”，而右栏早已删除 ——
+                1440px 下曾因此让 15 个有目录的论文页一个子目录入口都没有；
+              · 「回到本页开头」已移到吸顶栏的独立动作（见 backToTopLink），不在这里冒充标题。 */}
           {isCurrent && n.self && n.self.toc.length > 1 && (
-            <ul className="list-none xl:hidden">
+            <ul className="list-none">
               {n.self.toc.slice(1).map((t) => (
                 <li key={t.id} className="list-none" style={{ listStyle: 'none' }}>
                   <a
                     href={docsHref(n.self!.section, n.self!.id, t.id)}
                     title={t.label}
+                    aria-current={activeAnchor === t.id ? 'location' : undefined}
                     onClick={(e) => {
                       e.preventDefault()
                       if (navOpen) goToAnchorFromDrawer(t.id)
@@ -1091,7 +1206,7 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
                         ? 'font-semibold text-brand-700 dark:text-brand-200'
                         : 'text-slate-400 hover:text-brand-700 dark:text-slate-500 dark:hover:text-brand-200'
                     }`}
-                    style={{ paddingLeft: `${depth * 8 + 30 + (t.level - 2) * 9}px` }}
+                    style={{ paddingLeft: `${depth * 8 + 30 + Math.max(0, t.level - 2) * 9}px` }}
                   >
                     <span className="truncate">{t.label}</span>
                   </a>
@@ -1240,14 +1355,14 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
       <div
         ref={stickyBarRef}
         data-docs-stickybar
-        className="glass-panel sticky top-16 z-30 -mx-4 mb-4 flex items-center gap-2 rounded-none rounded-b-xl px-4 py-2 sm:-mx-6 sm:px-6 md:hidden"
+        className="glass-panel docs-mobile-sticky sticky top-16 z-30 -mx-4 mb-4 flex items-center gap-2 rounded-none rounded-b-xl px-4 py-2 sm:-mx-6 sm:px-6 md:hidden"
       >
         <button
           type="button"
           onClick={() => setNavOpen((v) => !v)}
           aria-expanded={navOpen}
           aria-controls="docs-drawer"
-          className="glass-chip inline-flex h-9 flex-1 items-center justify-center gap-2 text-sm font-medium transition-colors"
+          className="glass-chip inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-colors"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-4 w-4" aria-hidden="true">
             <path d="M4 6h16M4 12h16M4 18h10" />
@@ -1257,6 +1372,7 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
             {section.short} {String(current?.order ?? 1).padStart(2, '0')}
           </span>
         </button>
+        {backToTopLink()}
       </div>
 
       {/* 手机端抽屉：独占一层浮层，自带滚动，分「分区 + 目录」与「本篇大纲」两块 */}
@@ -1274,6 +1390,7 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
           >
             <div className="mb-3 flex items-center justify-between">
               <p className="text-xs font-semibold uppercase tracking-widest text-brand-700 dark:text-brand-200">文档分区</p>
+              {backToTopLink(true)}
               <button
                 type="button"
                 onClick={() => setNavOpen(false)}
@@ -1298,7 +1415,7 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
       <div
         ref={scrollRef}
         id="docs-scroll"
-        className="docs-scroll relative md:mt-[var(--site-bar-h)] md:grid md:h-[calc(100dvh-var(--site-bar-h))] md:min-h-0 md:grid-cols-[var(--docs-rail-w)_minmax(0,1fr)] md:gap-6 md:overflow-y-auto md:scroll-pt-4 md:pr-2"
+        className="docs-scroll relative md:mt-[var(--site-bar-h)] md:grid md:h-[calc(100dvh-var(--site-bar-h))] md:min-h-0 md:grid-cols-[var(--docs-rail-w)_minmax(0,1fr)] md:gap-6 md:overflow-y-auto md:pr-2"
       >
         {/* 文档区横栏（**在滚动容器内部**，2026-09 第十轮从外面搬进来）。
 
@@ -1329,6 +1446,7 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
           {backLink}
           <span aria-hidden="true" className="h-4 w-px bg-slate-200 dark:bg-slate-700" />
           {sectionTabs}
+          <span className="ms-auto inline-flex shrink-0">{backToTopLink()}</span>
         </div>
         {/* ⚠️ spacer 放在横栏**之后**，并用同值的负上外边距把自己在文档流里抵消掉。
             作用有两个，缺一个都会破：
@@ -1384,16 +1502,11 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
         </aside>
 
         {/* 中：正文。data-copyable = 只读保护白名单，放开这一整块的选择与复制。
-            ⚠️ `md:max-w-[52rem]`（832px）是**内容列的上限**，2026-09 用户定稿：
-              正文吃满内容列（不再给 `p` 单独设宽度，避免"段落 672 / 列表 784 / 图片 806"
-              三种右边线），而行长靠这个上限兜住 —— 832 − 卡片内边距 64 = 768 → **恒定 48 字/行**。
-              ⚠️ 不要再改成"字号跟着视口放大"（试过 `clamp(17px,1.25vw,20px)`，用户否掉：偏大）。
-            ⚠️ 第三列（本篇大纲）即使在"标题太少不显示"时也**保留列位**：
-              撤掉它会把这 224px 让给正文列，正文一下子涨到 1118px（70 字/行），而且每页宽度还不一样。
-            ⚠️ `md:pt-6` 与左右两栏的内层 `pt-6` 一致，三栏首行齐平。
+            ⚠️ 正文上限 940px（约 59 字/行）+ 居中：右栏已删除，页内目录内联在左栏/手机抽屉。
+            正文吃满内容列（不再给 p 单独设宽度，避免段落/列表/图片三种右边线），
+            行长靠内容列上限兜住；**字号保持 16px 不动**。
+            ⚠️ 不要再改成"字号跟着视口放大"（试过 `clamp(17px,1.25vw,20px)`，用户否掉：偏大）。
             ⚠️ 底部留白不能省（`md:pb-24`）：滚动容器的 padding-bottom 在内容末尾不可靠。 */}
-                {/* ⚠️ 正文上限 940px（≈58 字/行）+ 居中：删掉右栏后"中+右"的宽度全给这一列，
-            若占满会到 1088px（≈68 字/行，偏长）。所以限宽并居中，**字号保持 16px 不动**。 */}
         <main className="relative mx-auto w-full min-w-0 md:max-w-[58.75rem] md:pb-24 md:pt-6">
           <header className="mb-6 border-b border-slate-200 pb-5 dark:border-slate-700">
             {/* ⚠️ 页头**不再显示页面大标题**（2026-09 用户提案）。
@@ -1667,26 +1780,48 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
             </p>
           )}
 
-          {/* 篇尾导航：读完一篇给"下一篇"（分区内按顺序串） */}
-          <nav aria-label="文档导航" className="mt-6 flex flex-wrap items-center gap-3">
-            {current?.next && (
-              <a
-                href={docsHref(current.section, current.next.id)}
-                title={current.next.sameDoc ? `下一节：${current.next.title}` : `下一篇：${current.next.title}`}
-                /* 动作按钮也对齐主站玻璃（用户 2026-09 第九轮：「下一节按钮也改，整体样式都需要统一」）。
-                   与"当前项"的区别只在**底色浓一档**（`--glass-btn-bg`），光效同一套；
-                   hover 时升到选中态那一档，于是三档关系是：未选中 → hover → 常驻选中。 */
-                className="glass-lit glass-chip glass-btn group inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors"
-              >
-                {/* ⚠️ 文案要分开：同一份文档里翻页是「下一节」，跨文档才是「下一篇」。
-                    一律写「下一篇」时，在同一份文档里翻页读起来是错的（用户反馈）。 */}
-                {current.next.sameDoc ? '下一节' : '下一篇'}：{current.next.title}
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true">
-                  <path d="M5 12h14M13 5l7 7-7 7" />
-                </svg>
-              </a>
-            )}
-          </nav>
+          {/* 篇尾导航：上一篇/下一章（或同一长章内拆出的上一节/下一节）。
+              2026-12 章级合页：同源里既有整章页也有长章拆页 → 用 navKind() 算量词，
+              不再只看 sameDoc；跨文档才是“篇”。`data-docs-nav` 供 check-anchors 定位。 */}
+          {current && (prevTarget || nextTarget) && (
+            <nav aria-label="文档导航" className="mt-6 flex flex-wrap items-center gap-3">
+              {prevTarget && (() => {
+                const kind = navKind(current, prevTarget)
+                const label = `上一${kind}：${kind === '篇' ? prevTarget.chapter : prevTarget.title}`
+                return (
+                  <a
+                    data-docs-nav="prev"
+                    href={docsHref(prevTarget.section, prevTarget.id)}
+                    title={label}
+                    /* 动作按钮对齐主站玻璃（用户 2026-09 第九轮）；底色浓一档区分当前项。 */
+                    className="glass-lit glass-chip glass-btn group inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 transition-transform group-hover:-translate-x-0.5" aria-hidden="true">
+                      <path d="M19 12H5M11 5l-7 7 7 7" />
+                    </svg>
+                    {label}
+                  </a>
+                )
+              })()}
+              {nextTarget && (() => {
+                const kind = navKind(current, nextTarget)
+                const label = `下一${kind}：${kind === '篇' ? nextTarget.chapter : nextTarget.title}`
+                return (
+                  <a
+                    data-docs-nav="next"
+                    href={docsHref(nextTarget.section, nextTarget.id)}
+                    title={label}
+                    className="glass-lit glass-chip glass-btn group inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors"
+                  >
+                    {label}
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true">
+                      <path d="M5 12h14M13 5l7 7-7 7" />
+                    </svg>
+                  </a>
+                )
+              })()}
+            </nav>
+          )}
 
           {/* 收尾留白（`min-h-[70vh]`）——**这是大纲跳转准确性的前置条件，不要删**。
               任意标题要滚到容器顶，需要 `文档高度 ≥ 该标题位置 + 视口高度`；
@@ -1702,12 +1837,9 @@ export default function Docs({ section: routeSection, pageId, anchor }: Props) {
           {current && <div aria-hidden="true" className="hidden md:block md:min-h-[70vh]" />}
         </main>
 
-        {/* 右栏「本篇大纲」已删除（用户 2026-09 定稿）。
-            ⚠️ 为什么能删：实测 157 页里**只有 5 页（3%）**会用上它 ——
-               页内小节数分布是 `1:142 页 / 2:4 / 3:6 / 4:1 / 5:3 / 6:1`，
-               而显示阈值是 `toc.length > 3`；90% 的页只有页首一个条目。
-            腾出来的宽度给了正文（见下面 `main` 的 `max-w-[58.75rem]`），
-            ⚠️ 但**没有占满**：正文居中、限宽 940px（≈58 字/行），字号一点没动。 */}
+        {/* 右栏「本篇大纲」已删除（用户 2026-09 定稿）；2026-12 章级合页后，页内目录改为
+            左栏当前页内联 + 手机抽屉里的「目录与大纲」，不再另设第三栏。
+            正文居中、限宽 940px（约 59 字/行），字号保持 16px。 */}
       </div>
 
       {lightbox && (

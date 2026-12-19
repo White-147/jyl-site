@@ -152,8 +152,7 @@
      都能拿到可读的颜色，不需要逐个加 dark: 变体。每档标注实测对比度。 */
   /* —— 浅色模式基调 ——
      ⚠️ 2026-09 第十一轮「暖调转向」：中性色由**冷石墨**改为**暖石墨**。
-     起因是命理口径（用神丙丁火第一、甲木第二；忌水、忌土再遇比劫）：
-     原来的冷灰是壬癸水色，整页发寒；暖石墨把"火"从点缀变成底色。
+     暖纸、暖墨与琥珀是同一套温润的档案语气，冷灰则会让页面显得偏硬、偏寒。
      做法：色相往暖（橙黄）挪约 30–40°，**彩度仍压在 1–3（近似中性）**，
      对比度逐档重新验算，全部与原来持平或更高。改值前先按标注复算对比度。 */
   --color-slate-50: #f7f4ef;
@@ -182,7 +181,7 @@
      这一处反复改过四轮，把完整结论留在这里，避免日后再来回折腾：
        ① 最初是 48px 直线网格（`--grid-line` / `--grid-size`），作用是给玻璃折射"有东西可弯"；
        ② 第十轮换成手搓云纹（几何不成立，被否）；
-       ③ 第十一轮：云纹整层撤掉 —— 云属**水**，本盘「身旺而寒湿」忌水；改回**暖调疏格**；
+       ③ 第十一轮：云纹整层撤掉，改回**暖调疏格**；
        ④ **第十二轮：网格也整层撤掉**。原因是"重复"而不是"不好看"：
           `body::before` 的全页网格与 Hero 自己那层**同尺寸（56px）、同对齐**，
           在首屏正好叠成两层（用户反馈"网格依旧存在，并且和首屏已存在的网格还重叠了"）。
@@ -198,9 +197,8 @@
      来源：开源图库《中国传统纹样图鉴 · Wényàng》**006 卷草纹**的墨线稿，
            经「提取墨线 → 阈值化 → 转透明底着色」而成。**许可 CC BY-NC 4.0（非商业 + 署名）**，
            署名放页脚。商用需向原作者取授权。
-     为什么选它（命理口径）：卷草＝藤蔓卷叶，**五行属木**；本盘「木仅两辰中各藏一点乙木、
-           无天干透出，最弱」，而官星（事业线）即乙木 —— 2027 丁未年「卯未半合木」正是木被引活之年。
-           寓意「生机、延展」（图库原文：生命力、延展、装饰韵律）也正好对应现在这个阶段。
+     为什么选它：卷草＝藤蔓卷叶，寓意「生机、延展」（图库原文：生命力、延展、装饰韵律），
+           线条细密、疏密有节奏，适合作为页面边饰，也呼应持续学习与成长的主题。
      ⚠️ 它是**角落纹章**（单株，不铺满），不是平铺底纹：既符合传统"边饰"用法，
         又避开了"具象主体铺满会露馅"这个此前反复踩到的坑。
      ⚠️⚠️ 路径必须写成 `../images/…`（相对 CSS 自身），**不能**写 `/assets/…`：
@@ -1962,16 +1960,18 @@ details[open] .chevron-up-down {
 
 /* ⚠️ 桌面端正文字号**保持 16px**（2026-09 用户明确要求："之前那一版的字号自然舒服"）。
  *
- * 试过一版 `clamp(17px, 1.25vw, 20px)`：那是为了让「正文吃满内容列」之后行长不失控。
- * 实测 18–20px 偏大，用户否掉了。现在改成**给内容列加上限**（见 Docs.tsx 的 `md:max-w-[52rem]`）：
- *   内容列 832px − 卡片内边距 64 = 内宽 768px → **恒定 48 字/行**，正好卡在 clreq 的横排上限。
- * 代价是配图从 806 收到 768（1440 下只窄 5%）。两者选一，用户选了字号。 */
+ * 试过一版 `clamp(17px, 1.25vw, 20px)`：实测 18–20px 偏大，用户否掉了。
+ * 现在给内容列加上限（Docs.tsx 的 `md:max-w-[58.75rem]` = 940px）：
+ *   内容列 940px − 卡片内边距 64 = 内宽 876px → 约 59 字/行，仍守住中文横排上限。
+ * 不把字号跟着视口放大；行长由内容列上限兜住。 */
 
 /* 标题层级与间距：h2 上留白更足（大节之间要能一眼断开），h3/h4 递进收紧 */
 .doc-content .doc-h1,
 .doc-content .doc-h2,
 .doc-content .doc-h3,
-.doc-content .doc-h4 {
+.doc-content .doc-h4,
+.doc-content .doc-h5,
+.doc-content .doc-h6 {
   position: relative;
   /* 落点留白 = `--docs-anchor-offset`，由 Docs.tsx 量「顶栏 + 手机端吸顶条 + 间隙」写进来。
      ⚠️ 这个值必须和 JS 的滚动落点、大纲高亮线**同源**（2026-09 修）：
@@ -1992,14 +1992,18 @@ details[open] .chevron-up-down {
   html.docs-shell .doc-content .doc-h1,
   html.docs-shell .doc-content .doc-h2,
   html.docs-shell .doc-content .doc-h3,
-  html.docs-shell .doc-content .doc-h4 {
+  html.docs-shell .doc-content .doc-h4,
+  html.docs-shell .doc-content .doc-h5,
+  html.docs-shell .doc-content .doc-h6 {
     scroll-margin-top: 0;
   }
 }
 .dark .doc-content .doc-h1,
 .dark .doc-content .doc-h2,
 .dark .doc-content .doc-h3,
-.dark .doc-content .doc-h4 {
+.dark .doc-content .doc-h4,
+.dark .doc-content .doc-h5,
+.dark .doc-content .doc-h6 {
   color: var(--color-ink-light);
 }
 .doc-content .doc-h1 {
@@ -2025,6 +2029,14 @@ details[open] .chevron-up-down {
   font-size: var(--text-lg);
   margin: 1.5rem 0 0.5rem;
 }
+.doc-content .doc-h5 {
+  font-size: var(--text-base);
+  margin: 1.25rem 0 0.45rem;
+}
+.doc-content .doc-h6 {
+  font-size: var(--text-sm);
+  margin: 1.1rem 0 0.4rem;
+}
 
 /* ⚠️ 正文的**第一个标题**要去掉上边框与上留白（2026-09）。
    页面标题现在就在正文里（页头只留「我在哪」），于是它成了卡片的第一个元素，
@@ -2034,7 +2046,9 @@ details[open] .chevron-up-down {
 .doc-content #doc-top + h1,
 .doc-content #doc-top + h2,
 .doc-content #doc-top + h3,
-.doc-content #doc-top + h4 {
+.doc-content #doc-top + h4,
+.doc-content #doc-top + h5,
+.doc-content #doc-top + h6 {
   margin-top: 0;
   padding-top: 0;
   border-top: 0;
@@ -2044,14 +2058,14 @@ details[open] .chevron-up-down {
    原先是给每个 h1–h4 前面插一个 `<a class="doc-anchor" href="#id">#</a>`，
    `position: absolute; left: -1.15em`，悬停标题才浮出来、点了能跳到本节。
    现在生成器（scripts/build-docs.mjs）**根本不输出这个元素**，所以这里也没有对应样式。
-   ⚠️ 标题的 `id` 必须保留 —— 右栏大纲、`?s=` 深链、互链的 `#锚点` 全靠它。
+   ⚠️ 标题的 `id` 必须保留 —— 页内目录、`?s=` 深链、互链的 `#锚点` 全靠它。
    要恢复悬停复制链接，改生成器里 decorateHeadings 的返回值即可。 */
 
 .doc-content p {
   margin: 0.85rem 0;
-  /* ⚠️ **不设宽度上限**（2026-09 改）。原值 `max-width: 42rem`（672px）只约束段落，
-     而列表 784px、图片/表格 806px —— 同一屏三种右边线，用户反馈"部分文本没写满就换行"。
-     现在正文吃满内容列，右边线统一；行长靠上面那条 `font-size: clamp()` 控制。 */
+  /* ⚠️ **不设段落级宽度上限**（2026-09 改）。原值 `max-width: 42rem`（672px）只约束段落，
+     而列表、图片/表格更宽 —— 同一屏三种右边线，用户反馈"部分文本没写满就换行"。
+     现在正文吃满内容列，右边线统一；行长靠 940px 内容列上限兜住，字号保持 16px。 */
 }
 .doc-content strong {
   font-weight: 700;
@@ -2306,14 +2320,16 @@ details[open] .chevron-up-down {
    根滚动位置会被保留并被"夹住"（切到文档区时可能停在中途）；`clip` 只是裁剪，
    不建立滚动容器，`window.scrollY` 归零，顶栏的 `position: sticky` 语义也保持不变。
 
-   ⚠️⚠️ 2026-09 第八轮：**`clip` 后面必须保留 `hidden` 作为回退**，顺序不能反。
-     `overflow: clip` 是 Safari 16.4 才支持的取值，之前的 iOS Safari 会把整条声明丢弃 ——
-     于是文档区退回"普通可滚页面"，而顶栏是 `fixed`、横栏是不吸顶的普通元素，
+   ⚠️⚠️ 2026-09 第八轮、2026-12 修正：`overflow: clip` 是 Safari 16.4 才支持的取值，
+     之前的 iOS Safari 会把整条声明丢弃，于是文档区退回"普通可滚页面"，而顶栏是 `fixed`，
      用户一滚横栏就滑到顶栏底下：**「返回作品集被顶栏吞掉、点不到」**（iPad 横屏实测反馈）。
+     ⚠️ 回退必须包在 `@supports not (overflow: clip)` 里；**不能**把 `overflow: hidden`
+     直接写在 `overflow: clip` 后面 —— 同权重后者会覆盖前者，现代浏览器实际拿到 `hidden`，
+     根元素再次成为滚动容器；Safari 刷新/挂起恢复时会保留窗口滚动量，横栏仍会被顶进顶栏。
      现在三道防线一起上，任何一道单独生效都不会再出现那个现象：
-       1. 这里补 `hidden` 回退（Safari 拿 hidden，现代浏览器仍命中 clip）；
-       2. `Docs.tsx` 的横栏自己 `sticky top-[--site-bar-h]`（即使页面真滚了也只会停在顶栏下沿）；
-       3. `TopBar.tsx` 的滚动守卫：文档区 md+ 下把窗口滚动量强制归零。
+       1. 这里用 `@supports` 正确回退 `hidden`（现代浏览器命中 clip，Safari <16.4 才拿 hidden）；
+       2. `Docs.tsx` 的横栏自己 `sticky`（即使页面真滚了也只会停在顶栏下沿）；
+       3. `TopBar.tsx` 的滚动守卫 + `pageshow`/`visibilitychange`：文档区 md+ 下把窗口滚动量归零。
      ⚠️ 两道 `overflow` 都给 `html` 与 `body`，不要只给 body：只给 body 会让 body
         变成一个内容溢出的滚动容器（实测 scrollHeight 比 clientHeight 多 124px），
         多出一个谁也没预期的滚动源。
@@ -2324,9 +2340,18 @@ details[open] .chevron-up-down {
   html.docs-shell,
   html.docs-shell body {
     overflow: clip;
-    overflow: hidden; /* Safari < 16.4 的 `clip` 回退，见上面那段 */
     /* 页面不滚了，避免为不存在的滚动条留位导致内容整体左移 */
     scrollbar-gutter: auto;
+  }
+  /* Safari < 16.4 不支持 `clip`：只在能力缺失时回退 `hidden`。
+     ⚠️ 不要直接并列写 `overflow: clip; overflow: hidden;` —— 后者会覆盖前者，
+     现代浏览器实际拿到 `hidden`，根元素重新变成滚动容器，Safari 刷新/恢复时
+     就能保留一个非 0 的窗口滚动量，把横栏顶进顶栏下面。 */
+  @supports not (overflow: clip) {
+    html.docs-shell,
+    html.docs-shell body {
+      overflow: hidden;
+    }
   }
   /* 顶栏在文档区改为 fixed（页面不滚，sticky 无从粘起）；宽度由 TopBar 自己控制 */
   .site-bar.is-fixed {
@@ -2426,6 +2451,18 @@ details[open] .chevron-up-down {
    **逐像素一致**（实测：不配负边距时横栏会掉到 y=136，横栏下面露出一条 72px 的空白）。 */
 .docs-subbar-spacer {
   height: var(--docs-subbar-h);
+}
+/**
+ * 桌面端 #docs-scroll 的 `scroll-padding-top`：必须让开**吸顶横栏 48px + 16px 间隙**。
+ * 横栏搬进滚动容器后，滚动容器可视顶边是 64（不是 112）；旧的 Tailwind `md:scroll-pt-4`
+ * 只让了 16px → 点页内目录后标题会落进横栏后面（实测标题 top=80 < 横栏底 112；
+ * `--docs-anchor-offset` 却是 128，两套口径打架）。这里改成 48+16=64 → 落点 64+64=128，
+ * 与 `--docs-anchor-offset` / `anchorLineTop` 一致；手机端仍由变量给 133。
+ */
+@media (min-width: 768px) {
+  #docs-scroll {
+    scroll-padding-top: calc(var(--docs-subbar-h) + 1rem);
+  }
 }
 /* 横栏的折射层宿主：与 `.site-bar-lens-layer` 同一套路（**必须挂在固定定位的兄弟层**，
    放进栏内不生效 —— 实测证据见 TopBar.tsx 那段注释）。
@@ -2620,5 +2657,36 @@ html::-webkit-scrollbar-corner {
   }
   @page {
     margin: 12mm;
+  }
+}
+
+/* ===== 小屏/平板固定层可读性（2026-12）=====
+   手机与平板的主站正文会从**常驻顶栏**下穿过；手机文档区还有「目录与大纲」吸顶条与底部 Tab Bar。
+   桌面大屏（>1100px）保持用户确认的「透明白叠层 + SVG 边缘折射」；小屏上内容字号更大、
+   栏体更矮，只有折射、没有模糊时，下层大标题会透出来盖在站点名/按钮上。
+
+   这里只修**会与正文重叠的固定玻璃件**，不改任何静态卡片：
+     · ≤1100px：顶栏与 Safari 回退口径一致，改成一整层轻模糊（关掉折射带）；
+       文档横栏同一档加轻模糊（底仍 72%，不改材质断言在 1440 的取值），避免平板窄列里正文压过标签；
+     · <768px：文档目录吸顶条与底部 Tab Bar 叠一层轻模糊（保留 62% 白玻璃底）。
+   规则必须放在文件末尾，才能压过后面的 `.glass-panel { backdrop-filter: url(...) }`。
+   静态面板仍保持原样。若将来调小模糊，请先实测 390 宽滚动时站点名/目录按钮的可读性。 */
+@media (max-width: 1100px) {
+  .site-bar {
+    backdrop-filter: blur(16px) saturate(1.3);
+  }
+  .site-bar-lens-layer {
+    display: none;
+  }
+  .docs-subbar {
+    backdrop-filter: blur(14px) saturate(1.2);
+  }
+}
+@media (max-width: 767px) {
+  .mobile-tabbar-panel {
+    backdrop-filter: blur(16px) saturate(1.2);
+  }
+  .docs-mobile-sticky {
+    backdrop-filter: blur(14px) saturate(1.2);
   }
 }

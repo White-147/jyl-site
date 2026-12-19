@@ -229,7 +229,7 @@ About 的四张「能力链路卡」每张内部有两组「数字 + 后缀」�
 | `src/hooks/useAnchorScroll.ts` | 导航点击的滚动实现（见下方「为什么不用原生锚点」） |
 | `src/data/navigation.ts` | 首屏 `#top` 也登记为节点（`isChapter: false`）；带 `href` 的条目是跨视图跳转 |
 | `src/components/SideDotsNav.tsx` | 节点位置 = 「滚到停靠位时的滚动进度」，与液柱同一度量；**只展示页内章节**（带 `href` 的跨视图条目被 `RAIL_SECTIONS` 过滤掉） |
-| `src/components/Docs.tsx` | 文档区的 `HEADER_OFFSET` 与 `.doc-content` 的 `scroll-margin-top` 同样按顶栏高度取值 |
+| `src/components/Docs.tsx` | 文档区锚点由 `--docs-anchor-offset` 与桌面 `scroll-padding-top` 统一管理（见第 12 条）；不复用主站的 `scrollTargets` 常量 |
 
 **⚠️ 改版的口径变化**
 以前只有手机端有吸顶浮层（80px），桌面/平板"无浮层"所以取 88px；
@@ -454,68 +454,45 @@ npm run contact:encode
 
 ---
 
-## 11. 首屏以下的延迟渲染 ↔ 锚点/导轨测量
+## 11. 首屏预展开 / 滚动渐显 ↔ 整页可见性与玻璃裁切
 
 **涉及文件**
 
 | 文件 | 角色 |
 | --- | --- |
-| `src/index.css` → `.cv-section` | `content-visibility: auto` + `contain-intrinsic-size` |
-| `src/components/Skills.tsx` / `Experience.tsx` / `Education.tsx` | 内容容器上的 `.cv-section` |
-| `src/components/SideDotsNav.tsx` | 导轨节点比例与液柱进度（依赖文档高度） |
-| `src/hooks/useScrollSpy.ts` | 滚动侦测（依赖各 section 的 `getBoundingClientRect`） |
+| `src/components/Reveal.tsx` | 挂载预展开两屏 + IntersectionObserver 滚动渐显 |
+| `src/index.css` 的 `.reveal` / `.reveal-instant` / `@media print` | 渐显过渡、预展开免过渡、打印强制可见 |
+| `src/index.css` 的 `.cv-section` | 空占位类；`content-visibility: auto` 已移除，**不要再加回来** |
 
-**为什么这么加**
-首屏只需要 Hero，但整页有 7 个区块、几十张卡片。`content-visibility: auto` 让浏览器跳过
-首屏以下子树的初始布局与绘制，并在离屏后回收 —— 这是本页体量最大的一类优化。
+**当前行为**：`Reveal` 挂载时量 `getBoundingClientRect().top < innerHeight * 2`：在首屏两屏内的区块直接设为可见、加 `.reveal-instant` 跳过过渡并记 `preRevealed`；之后**退出 IntersectionObserver**，不能再被观察器按回不可见。更下方区块仍由观察器随滚动显示（threshold `0.06`、底部 `rootMargin: 64px`；离开视口会隐藏、回来再显示）；`@media print` 下 `.reveal` 全部可见。
 
-**⚠️ 三条约束（改动时必须同时满足）**
+**约束**
 
-1. **只加在区块内的内容容器上，不加在 `<section>` 上。**
-   锚点停靠（`scroll-anchor-offset` 的 `scroll-margin-top`）挂在 section 上；
-   导轨的节点比例也是按 section 的 `offsetTop` 算的。section 必须保持正常布局。
-2. **`contain-intrinsic-size` 不能省。** 没有它，未渲染子树的自然尺寸按 0 计，
-   文档高度会随滚动不断变化（滚动条"长出来"），比不做优化更糟。
-   当前值 `auto 2200px` 取的是移动端最长区块（技能区）的近似高度，**宁可高估不要低估**：
-   高估只是滚动条一开始偏长，低估则会一路变长。`auto` 关键字会让浏览器在区块渲染过一次后
-   记住真实尺寸，第二个来回起不再有偏差。改版式后可重新用 DevTools 校准（不是硬约束）。
-3. **首屏 Hero 与紧随其后的 About 不加。** About 内部有链路卡的 IntersectionObserver
-   与连接线绘制，依赖真实布局。
+1. **预展开两屏 + `preRevealed` 提前返回缺一不可**。只 `setVisible(true)` 的话，观察器随即会把折叠线以下的元素回调为不可见（用户实测“5 个区块拿到 `reveal-instant`，却只有 1 个真的可见”）。
+2. **`content-visibility: auto` 不得加回**：它隐含 `contain: layout paint style`，会裁掉 `.reveal` 的 14px 入场位移（玻璃底缺一块），还会制造 backdrop root，使 `.glass-panel` 的折射失效；类名 `.cv-section` 只是空规则占位。详见 `DESIGN.md` 的 No-Containment Rule。
+3. 预展开不改变布局；恢复 containment 会让整页高度、导轨比例与锚点测量漂移，属于同一类回归。
 
-**漂移后的症状**
-导轨节点位置整体偏上/偏下、液柱与节点错位；或 `#contact` 滚不到停靠位；
-或滚动条在滚动过程中跳动。
+**怎么验证**：390 与 1440 各看一次整页：首屏两屏直接可见，继续滚动后后续区块渐显，不应出现「Hero + 大片空白」；再确认 `content-visibility` 计算值不是 `auto`、玻璃面板底边未被裁。
 
-**怎么验证**
-判定标准与第 6 条相同（Δ 必须为 0），并额外确认滚动条总高度在滚动前后一致。
+**⚠️ 滚动容器会裁掉玻璃的泛光**
 
-**⚠️ 第 3.5 条：滚动容器会裁掉玻璃的泛光**
-
-`overflow: auto / hidden / clip` 的盒子会把**视觉溢出**一起剪掉（滚不到的地方就是剪掉），
-而 `.glass-lit` / `.glass-lit-on` / `.bar-sheen` 的面光与外发光正是画在盒子外面的。已踩的两次：
+`overflow: auto / hidden / clip` 的盒子会把**视觉溢出**一起剪掉（滚不到的地方就是剪掉），而 `.glass-lit` / `.glass-lit-on` / `.bar-sheen` 的面光与外发光正是画在盒子外面的。已踩的两次：
 
 | 位置 | 症状 | 处理 |
 | --- | --- | --- |
-| 项目行的玻璃卡 | 悬停时**底部**被切掉一块，看起来像"玻璃缺了个底" | 祖先不要加 `content-visibility: auto`（它隐含 `contain: paint`），见 DESIGN.md 的 No-Containment Rule |
-| 技能区的岗位模板 tablist（`overflow-x-auto`） | 先切**顶部**（当时只有 `pb-1`）；补了上下余量后**左侧**又被切（`padding-left` 实测为 0，第一个胶囊的左边缘与容器左边缘完全重合） | 滚动容器四条边都留余量：`px-2` + `py-1.5` + `scroll-py-1.5`（用户选了"不补偿"，代价是胶囊行比上面的搜索框多缩进 8px） |
+| 项目行的玻璃卡 | 悬停时**底部**被切掉一块，看起来像"玻璃缺了个底" | 祖先不要加 `content-visibility: auto`（它隐含 `contain: paint`），见 `DESIGN.md` 的 No-Containment Rule |
+| 技能区的岗位模板 tablist（`overflow-x-auto`） | 先切**顶部**；补了上下余量后**左侧**又被切 | 滚动容器四条边都留余量：`px-2` + `py-1.5` + `scroll-py-1.5`（用户选了"不补偿"，代价是胶囊行比搜索框多缩进 8px） |
 
-口径：**凡是滚动容器里放会发光的元素，四条边都要留出光的余量**（上下至少 6px、左右至少 8px；
-横向靠 `scroll-padding` 让滚动落点也不贴边）。
-- ⚠️ 不要用负外边距（`-mx-2` / `-my-1.5`）去抵消这份内边距：负外边距会**缩小可滚动区域**
-  （overflow 规范里滚动区含 padding、不含负外边距），两端的元素会重新粘住裁切边，比不加还糟。
-  —— 技能区 tablist 的问题是**实际宽度够**（1440 下 `scrollWidth == clientWidth`，根本不滚），
-  所以"缩进 8px 换取绝对安全"是划算的；只有真正需要贴边对齐时才考虑别的办法。
-- ⚠️ 也不要改成 `overflow-x: visible`：移动端的横向滑动会直接失效。
-- 想把"有没有被切"变成断言，就在 `scripts/check-anchors.mjs` 里量该元素与它所在滚动容器的
-  `getBoundingClientRect` 之差（左 / 上小于 0 就是被切）。
+口径：**凡是滚动容器里放会发光的元素，四条边都要留出光的余量**（上下至少 6px、左右至少 8px；横向靠 `scroll-padding` 让滚动落点也不贴边）。
+- ⚠️ 不要用负外边距（`-mx-2` / `-my-1.5`）去抵消这份内边距：负外边距会缩小可滚动区域，两端的元素会重新粘住裁切边。
+- ⚠️ 不要改成 `overflow-x: visible`：移动端的横向滑动会直接失效。
+- 想把"有没有被切"变成断言，就在 `scripts/check-anchors.mjs` 里量该元素与它所在滚动容器的 `getBoundingClientRect` 之差（左 / 上小于 0 就是被切）。
 
 ---
 
-## 12. 文档区：源 → 分组拆分 → 站点页面
+## 12. 文档区：章级合页 → 站点页面
 
-文档区不是「一篇源 = 一页」，而是**一篇源按标题拆成多页**（见下方「拆分规则」）。
-数据上因此分两层：`source`（源，如 `ue5-window-base`）与 `page`（页，如「1. 菜单栏」），
-路由用的是**页**：`#/docs/<分区>/<页 id>`。
+文档区默认 **H2 章 = 一页**，H3/H4/H5 留在页内正文；仅当整章超过 **10 屏**（构建器手机口径）时才按 H3 顺序分组拆页。论文继续走 4 屏 `pack`。旧 UE 页 URL 通过构建期 `aliases` 规范化到“新页 + 标题锚点”。数据仍分两层：`source`（源，如 `ue5-window-base`）与 `page`（页，如「一、菜单栏」），路由用页：`#/docs/<分区>/<页 id>?s=<标题 id>`。
 
 **涉及文件**
 
@@ -523,50 +500,44 @@ npm run contact:encode
 | --- | --- |
 | `C:\Users\10045\Desktop\ue5-notes\` | UE 笔记原文（Typora 维护，**不在本仓库**） |
 | `D:\work\毕业答辩\…docx` | 毕业论文原稿（Word，**不在本仓库**） |
-| `docs/theory/source/md/*.md` | UE 笔记的原文快照（提交进仓库，CI 不依赖桌面目录）。⚠️ 起与 `source/pdf/` 分目录，见本节「页头两行制与原件下载」 |
-| `docs/combat/source/md/*.md` | UE 实战笔记快照（**已有真实内容**：闯关游戏实战；FPS 仍是占位页） |
-| `docs/theory/source/pdf/*.pdf` | 四篇已定稿笔记的**原件**（进 git，浏览器下载用；由 `scripts/compress_attachments.py` 生成，见 「原件 PDF 的管线」） |
+| `docs/theory/source/md/*.md` | UE 理论笔记快照（进 git；构建时按 H2 章级合页） |
+| `docs/theory/source/pdf/*.pdf` | 四篇已定稿笔记的**原件**（进 git；由 `scripts/compress_attachments.py` 生成） |
+| `docs/combat/source/md/*.md` | UE 实战笔记快照（进 git；FPS 仍是 `pending` 占位） |
 | `docs/thesis/source/thesis.html` | 论文的仓库内源（pandoc 产物，**提交**，CI 不依赖 `D:\work`） |
-| `docs/thesis/` 的 `prepare-thesis.mjs` | Word → 上述 HTML 的转换器（只在论文改版时手动跑） |
+| `scripts/prepare-thesis.mjs` | Word → `thesis.html` 的转换器（只在论文改版时手动跑） |
 | `materials/thesis/images/` | 论文插图**原图**归档（站点不引用） |
 | `scripts/optimize_images.py` | PNG/JPG → WebP（长边 1600 / 论文 1400、质量 82，幂等） |
-| `scripts/build-docs.mjs` | 源 → 分页 HTML + 大纲 + `src/data/docs.json`（**核心**） |
-| `scripts/check-docs.mjs` | 产物自检：**源↔产物逐条对账**、大纲悬空、配图缺失、路由冲突、互链死链、预算突破 |
-| `scripts/check-anchors.mjs` | 真浏览器断言：锚点落点 / 跨文档互链 / 侧栏裁切 / 导航冒烟（Chrome + CDP，零依赖） |
-| `public/docs/pages/<分区>/*.html` | 页面产物（**不进 git**） |
-| `public/docs/ue5/images/`、`public/docs/thesis/images/` | 配图（**进 git**，是资产不是产物） |
+| `scripts/build-docs.mjs` | **核心**：`splitByChapter`（UE 章级合页 + 长章例外）/ `pack`（论文 4 屏）/ 生成 `aliases` / 页面 HTML / 页内 TOC / `src/data/docs.json` |
+| `scripts/check-docs.mjs` | 产物自检：源↔产物对账（H1–H6）、每页可见首标题、大纲悬空、配图、互链、alias、预算、PDF |
+| `scripts/check-anchors.mjs` | 真浏览器断言：页内目录锚点（含 1440）、alias/深链、页尾导航、跨文档互链、侧栏裁切、折叠、横栏材质、导航冒烟（Chrome + CDP，零依赖） |
+| `public/docs/pages/<分区>/*.html`、`src/data/docs.json` | 页面/清单产物（**不进 git**） |
+| `public/docs/covers/`、`public/docs/ue5/images/`、`public/docs/thesis/images/` | 封面与配图（**进 git**，资产不是产物） |
+| `public/docs/<分区>/source/pdf/*.pdf` | 原件 PDF 的构建期副本（**构建产物**；源在 `docs/`） |
 | `src/data/docs.ts` | 地址规则唯一来源（`parseDocsHash` / `docsHref`） |
-| `src/components/Docs.tsx` | 文档区视图（hash 路由在 `src/hooks/useDocsRoute.ts`） |
+| `src/components/Docs.tsx` | 文档区视图：alias 解析、页内 TOC、左栏/抽屉、页尾导航、固定外壳 |
+| `src/index.css` | 文档区标题（`.doc-h1`–`.doc-h6`）、横栏材质、桌面 `scroll-padding-top`、滚动条 |
 
-**⚠️ 产物与资产必须分目录**：页面写在 `public/docs/pages/`，配图在 `public/docs/<分区>/images/`。
-构建开头会 `rmSync(public/docs/pages)` 整目录重建 —— 早先页面直接写在 `public/docs/<分区>/` 下，
-而论文配图正好在 `public/docs/thesis/images/`，那一句把 41 张配图一起删了（实测踩过）。
+**⚠️ 产物与资产必须分目录**：页面写在 `public/docs/pages/`，配图在 `public/docs/<分区>/images/`。构建开头会 `rmSync(public/docs/pages)` 整目录重建 —— 页面与图片混放时曾把 41 张论文配图一起删掉（自检报 38 处配图缺失）。
 
 **⚠️ 源素材在 `materials/`，整目录不进 git**
 
-它是**未加工的原料**：简历 / 证书 / 头像 / 项目截图的原件、字体源 TTF、论文插图原图。
-只服务一次性治理脚本（`optimize_images.py` / `watermark_resume.py` / `subset-fonts.mjs` 等）；
-站点真正引用的是加工后的产物 —— WebP 在 `public/`、字体子集在 `src/fonts/`，那些正常进 git。
+它是**未加工的原料**：简历 / 证书 / 头像 / 项目截图的原件、字体源 TTF、论文插图原图。只服务一次性治理脚本（`optimize_images.py` / `watermark_resume.py` / `subset-fonts.mjs` 等）；站点真正引用的是加工后的产物 —— WebP 在 `public/`、字体子集在 `src/fonts/`，那些正常进 git。
 
-- ⚠️ 两条**否定规则**必须留着：`!materials/icons/`、`!materials/site/` ——
-  那两样是**源**不是原料（图标源图形、README 展示图），整目录忽略会把它们一起吞掉。
-- ⚠️ 别把 `materials/` 当"垃圾目录"删掉：删了就再也生成不出任何一张配图的 WebP。
-- 代价：**换机器要先从备份恢复 `materials/`**，否则上面的 `optimize_images.py`、水印脚本都跑不了
-  （站点本身不受影响 —— 构建只读 `docs/<区>/source/` 与 `public/docs/**`）。
+- ⚠️ 两条**否定规则**必须留着：`!materials/icons/`、`!materials/site/` —— 那两样是**源**不是原料（图标源图形、README 展示图）。
+- ⚠️ 别把 `materials/` 当"垃圾目录"删掉：删了就再也生成不出对应的 WebP / 水印 / 字体子集。
+- 换机器要先从备份恢复 `materials/`；站点本身不依赖它（构建只读 `docs/<区>/source/` 与 `public/docs/**`）。
 
 **⚠️ 笔记配图的"原图"不在本项目内** —— `optimize_images.py` 的输入在这些地方：
 
 | 原图 | 位置 |
 | --- | --- |
 | UE 笔记配图原图 | `C:\Users\10045\Desktop\ue5-notes\images\`（按分类目录） |
-| 论文配图原图 | `D:\work\毕业答辩\` |
+| 论文配图原图 | `D:\work\毕业答辩\`（或 `materials/thesis/images/`） |
 | 项目截图 / 证书 / 头像 / 简历原件 | `D:\code\<各项目>` 与本项目 `materials/` |
 | **站点实际引用的派生图** | `public/docs/**`、`public/images/`（proj-* / cert-* / brand-* / avatar-*）—— **在 git 里** |
 
-所以 `optimize_images.py` 常常要传**仓库外**的输入路径；派生的 WebP 一直在仓库里，站点不依赖原图。
-
-- ⚠️ `docs/thesis/source/thesis.html` 是**源**不是产物（Word → pandoc 的转换结果，提交进仓库，
-  CI 不依赖 `D:\work`），`.gitignore` 里专门留了 `!docs/thesis/source/thesis.html` 这条否定规则。
+- ⚠️ `docs/thesis/source/thesis.html` 是**源**不是产物；`.gitignore` 里专门留了 `!docs/thesis/source/thesis.html`。
+- 源里 markdown 的标题是 `#`/`##`…；构建器现在按 **H1–H6** 解析与装饰（见下「H5」）。
 
 **更新一篇 UE 笔记（顺序不能乱）**
 
@@ -575,18 +546,17 @@ npm run contact:encode
 # ⚠️ 源按类型分目录：md 在 docs/theory/source/md/、原件 PDF 在 docs/theory/source/pdf/
 copy "C:\Users\10045\Desktop\ue5-notes\theory\<name>.md" docs\theory\source\md\<name>.md
 # 2) 转图片（幂等，只处理新增/变更的；中文路径必须用 --only-from-md 传，别用 --only）
-#    ⚠️ 输入是**桌面**上的原图目录，不是仓库内的路径（见上面那张表）
 python scripts/optimize_images.py "C:\Users\10045\Desktop\ue5-notes\images" public/docs/ue5/images --only-from-md docs/theory/source/md/<name>.md
-# 3) 新汉字要进字体子集，否则回退系统字体
+# 3) 新汉字要进字体子集，否则回退系统字体；fonts:subset 会先跑 docs:build
 npm run fonts:subset
-# 4) 构建（predev / prebuild 会自动跑 docs:build）
+# 4) 构建与验证（predev / prebuild 会自动跑 docs:build）
 npm run build
 npm run docs:check
+npm run docs:anchors
 ```
 
-> 第 1 步的路径规范化：桌面原文用 `..\images\…`，快照里统一成 `images\…`
-> （只改这一处，正文一个字都不动）。实测三种互链写法混用
-> —— `./x.md`、`.\theory\x.md`、`./x`（省 `.md`）—— 转换器统一按 basename 对源 id。
+> 路径规范化：桌面原文用 `..\images\…`，快照里统一成 `images\…`（只改这一处，正文一个字都不动）。三种互链写法混用 —— `./x.md`、`.\theory\x.md`、`./x`（省 `.md`）—— 转换器统一按 basename 对源 id。
+> 若改了**旧 UE 页的标题**：旧 URL alias 依赖旧页清单（见下「旧 UE 页 alias」），先跑 `docs:check` 看是否触发 138 条基线 / 标题文字校验，再决定是否保留旧地址。
 
 **论文改版时才跑**（论文是已定稿的外部文档，平时不动）：
 
@@ -596,465 +566,195 @@ python scripts/optimize_images.py materials/thesis/images public/docs/thesis/ima
 npm run build
 ```
 
-`prepare-thesis.mjs` 会：抽 41 张插图 → 把「代码表」（Word 里是单元格表格）转成 `<pre><code>` →
-把图注合进 `<figcaption>` → 砍掉封面/独创性声明/目录、只留摘要与 Abstract。
-**它踩过的两个坑**：
+`prepare-thesis.mjs` 会：抽插图 → 把「代码表」转成 `<pre><code>` → 把图注合进 `<figcaption>` → 砍掉封面/独创性声明/目录、只留摘要与 Abstract。**两个坑**：
 
-1. 代码表的识别正则一开始写成 `<table>\s*<colgroup>[\s\S]*?</colgroup>…`，
-   而 `[\s\S]*?` 是可扩张的 —— 从封面那张表起步一路吃到第五章的 `<th>代码-1</th>`，
-   把中间 200 多行（摘要、目录、第 1–4 章）整段当成一个匹配删掉，输出从 93 KB 掉到 39 KB。
-   现在必须先按**完整的单张表**切块再在块内匹配。
-2. **代码里的实体要还原一次再转义**。pandoc 交出来的是 `&amp;&amp;`，而提取代码时只剥标签、
-   再把纯文本 `escapeHtml` 一遍 → `&amp;amp;`，页面上**原样显示 `&amp;&amp;` 和 `&gt;=`**。
-   顺序是：先剥标签（否则 `&lt;` 还原出的 `<` 会被当标签削掉）→ 还原实体 → 最后统一转义一次；
-   且 `&amp;` 必须**最后**还原。
+1. 代码表的识别正则不能从封面那张表一路 `[\s\S]*?` 吃到第五章；必须先按**完整的单张表**切块再在块内匹配（曾把摘要与第 1–4 章整段删掉，93KB→39KB）。
+2. **代码里的实体要还原一次再转义**：先剥标签 → 还原实体 → 再统一转义一次；`&amp;` 必须**最后**还原（否则页面原样显示 `&amp;&amp;` / `&gt;=`）。
 
-**新增一篇文档**：在 `build-docs.mjs` 的 `SOURCES` 表里加一条（`section` + `order` + `group`，
-有前置写 `prereq`），再走上面四步。
-- `order` 是**页在源内的序号**，也是分区内的阅读顺序；篇尾「下一篇」由脚本按分区顺序推导，不用手写。
-- `id` **必须等于源文件去掉后缀的文件名** —— 笔记互链写的是 `](./ue5-window-base.md)`，
-  解析器只做「反斜杠换正斜杠 → 取最后一段 → 去 `.md`」，id 对不上就会全部降级成「待导入」死文字。
-- 「只有标题、没有正文」的源会自动判为 `pending`（实战笔记现在就是这种占位），只显示标题 + 「待导入」，链接不可点。
+**新增一篇文档**：在 `build-docs.mjs` 的 `SOURCES` 表里加一条（`section` + `order` + `group`，有前置写 `prereq`）；UE 源给 `split: { mode: 'chapter' }`（其余 UE 源就是这一档），再走上面更新/构建流程。
+- `order` 是**页在源内的序号**，不是全局顺序；左栏与页尾都按清单顺序（源顺序 → 源内页序）走。
+- `id` **必须等于源文件去掉后缀的文件名** —— 笔记互链只做「反斜杠换正斜杠 → 取最后一段 → 去 `.md`」，id 对不上会全部降级成「待导入」。
+- 「只有标题、没有正文」的源判为 `pending`（FPS 就是占位），只显示标题 + 「待导入」、不可点、不参与页尾/计数；它是 48 条 manifest 里的第 48 条（47 ready + 1 pending）。
+- 顺序来自依赖图（总览→蓝图基础→界面基础→界面进阶→蓝图编程基础；界面进阶前置界面基础；蓝图编程建立于蓝图基础）。改顺序前先看各篇互链与承接句。
 
-**⚠️ 顺序不是随意的**：`order` 来自实测的依赖图 —— 总览是入口并指向另外 4 篇；
-界面基础与蓝图编程会回引它；界面进阶的前置是界面基础；蓝图编程开头明确建立在「蓝图基础」之上。
-**调整顺序前先重跑一次依赖关系核查**（grep 各篇里的互链 + 看开头的承接句）。
+---
 
-**漂移后的症状**
-- 忘了先转图片 → 页面出现裂图（`docs:check` 会拦下来）；
-- 忘了字体子集 → 新文章里的字显示成系统字体，与全站不一致；
-- 改了版面常量却忘了重算预算 → 页面普遍变长（`docs:check` 会报超预算）。
+### 拆分与编号（章级合页）
 
-**⚠️ 拆分规则**
-
-| 项 | 值 | 说明 |
+| 源 | 模式 | 规则 |
 | --- | --- | --- |
-| 预算 | **4 屏/页**（手机口径） | 3 屏是实证上限（NN/g：81% 浏览时间落在前三屏，原文「很少越过第三屏」），但取 3 会把图密集的实操段落切碎；4 屏实测平均 **2.9 屏/篇** |
-| 成本公式 | `字数/19.9 × 29.6 + Σ(图高×318/图宽+20)` ÷ 727 | 单位=手机屏。**必须把图按真实像素高折进去**：218 张 UE 截图合起来约 59 屏，只数字数会严重低估 |
-| 为什么用手机口径 | 手机一屏 ≈ 440 汉字；桌面一屏 ≈ 1,035 汉字 | **桌面一屏 ≈ 手机 2.35 屏**，手机先撞线，以它为准桌面自动安全 |
-| 下钻层级 | `split.levels`（如 `[2,3,4]`） | 整块塞不进预算才下钻一级；下钻时父块自己的标题与正文**并进第一个子页**，不单独成页 |
-| 收尾合并 | 相邻两页合计 ≤ 预算且有一页 < 1.2 屏 | 装箱是按父块递归的，分属不同父块的小节本来永远坐不到一个箱子里，会产出 0.4–0.7 屏的碎片页 |
-| 拆不动的叶子 | 如实出页 + 报告里点名 | 原文那一节里没有子标题，**补几个 `###` 就能继续拆** |
+| 论文 `thesis` | `pack`（4 屏）+ `mergeSmall` | 保持既有论文分页（18 页）；不要把论文改成 UE 的章级规则 |
+| UE 理论 5 源 + UE 实战 2 源（含 FPS 占位） | `split: { mode: 'chapter' }` → `splitByChapter` | **H2 章默认一页**；整章 `screens(ch.chars, ch.imgPx) > 10` 才按 H3 子树顺序贪心分组；单组 ≤10，单个 H3 超 10 就自成一页；H4/H5 不单独成页、留在所属 H3 子树内 |
+| 无 H2 子节点 / 整章 ≤10 屏 | `splitByChapter` | 整章一页，H2 是页面主题（正文保留可见 H2） |
+| 长章拆页 | `splitByChapter` | 每个拆页以**该组第一个 H3**为页面主题（relevel 后显示为 h2）；H2 只作 `ancestors` → 左栏分组头 / 面包屑，不再出现在正文；未触发的 H2 仍在正文 |
 
-**⚠️ 两个「看起来像小问题、其实是功能坏了」的实现约束**（都踩过）：
+- **预算口径**（构建器/自检共用）：`screens = (字数/19.9 × 29.6 + Σ(图高×318/图宽+20)) ÷ 727`，单位=手机屏；手机一屏 ≈440 汉字。**必须把图按真实像素高折进去**（只数字数会严重低估图页）。10 屏是手机口径，桌面 940px 列宽会把图放大，实际桌面高度可能更高（例：`1. 新增映射上下文` 9.4 屏 ≈ 14,462px 桌面内容高；`5. 编写单向自动门` 9.0 屏 ≈ 10,749px）——这是既有口径，阈值调整需用户确认。
+- **现状基线**：manifest **48 条 = 47 ready + 1 pending**（论文 18 / UE 理论 26 / UE 实战 3）；正文清单 44,902 字、图 292 张、平均 3.8 屏/篇、中位 3.2 屏、最长 9.4 屏、超阈值 0；源对账 237 标题 / 283 图名全落位；页内目录 >1 项的 38 页（最多 15 项），仅 `doc-top` 的 9 页。构建报告和 `docs:check` 是这些数字的唯一口径来源。
+- **长章例外实际触发 3 章（+4 页）**：蓝图编程「二、实现角色移动」10.6 屏 → `1. 新增映射上下文`（9.4）+ `5. 实现角色移动`（1.2）；蓝图编程「五、实现自动门功能」17.7 屏 → `1. 导入素材`（7.2）+ `5. 编写单向自动门`（9.0）+ `7. 时间轴引脚知识补充`（1.5）；闯关「二、实现基础操作及动画」12.6 屏 → `1. 实现角色移动`（7.6）+ `2. 实现角色跳跃`（5.0）。其余 22 个 H2 章各自整章一页。
+- 长章若 H2 自身有正文/图，第一页前挂 `isSelf` 块，只摘 H2 标题、正文留在第一页开头（当前资料未触发，但不要删这个兜底）。
+- **当前不改源文件**：标题/编号/slug/id 都来自原文；构建器只决定分页边界与标题层级平移（页面主题统一为 h2，保留相对层级）。H5 不再当正文（见下）。
 
-1. **页面渲染必须用 `fullHtml`（含子孙），不能用 `ownHtml`。** 只取 ownHtml 时，
-   「只有标题、正文都在子标题里」的小节渲染出来是**空的** —— 实测 theory 下有 12 个页文件只有
-   46 字节（一个空 span），而清单里的字数还是对的（字数是自底向上累计的），
-   于是"清单说有 390 字、打开页面什么都没有"。
-2. **markdown 源的块必须自己补标题元素。** pandoc 的 HTML 段落是**从 `<hN>` 开始切**的，
-   标题天然在里面；而 markdown 段落只存正文。漏补时 md 源的页面里一个标题都没有
-   —— 正文糊成一片，右栏大纲也空。
+**⚠️ 编号与标题（用户定稿，别“顺手重排”）**
 
-**⚠️ 源 ↔ 产物必须逐条对账**（`check-docs.mjs` 第 6 节）
+- 编号写在源标题里：H2 中文数字 `一、`；H3 阿拉伯数字，**每章从 1 重新计数**；H4 用 `父H3号.序号`（如 `1.1`）；H5+ 不带号。不要把 H3 改成 `3.1`，不要按构建顺序重新编号。
+- **标题一个字都不能删**：用户明确“标题不能删”。H1–H6 全部进解析与装饰；H5/H6 只是不单独成页。
+- **每页必须有可见主题标题**：`check-docs` 硬断言正文第一个 `h1–h6` = 页面标题、且不是祖先；旧版逐标题拆分曾把主题标题摘掉、正文只剩面包屑而自检漏报——现在“无可见首标题”一律失败。页头只显示 `sr-only` 的 h1 + 面包屑；正文保留主题标题，页面主题保持可见层级（主题一律归一为 h2；论文章页的相对层级由整页平移保持）。
+- **H5**：`blueprint-base.md` 的 `##### Actor组件类型` 现在解析为 `<h5 class="doc-h5">`，进 `2.6 Actor组件` 页内目录与锚点，不单独成页；源文件未改。`check-docs` 的源/产物标题正则都覆盖 H1–H6（标题对账共 237 条，含该 H5）。
+- **标题锚点**：生成器**不输出** hover `#` 的 `<a class="doc-anchor">`；但每个标题的 `id` 必须保留（页内目录、`?s=` 深链、互链、alias 全靠它）。
+- 黑历史只留作防回归：空壳页、`fullHtml` 丢子树、H4 树节点丢同级标题，都只能靠“源↔产物对账 + 可见首标题硬断言”发现。`fullHtml` 必须含子孙，不能改用 `ownHtml`；标题不能只存在清单/ancestors 里。
 
-装箱是"把一棵标题树重新装箱"，一旦漏掉一个分支，**构建照样成功、页面照样能开**，
-只是那几节内容再也不出现在站点上。这类丢失只能靠"拿源去数产物"发现，
-而且是**文档越长、下钻越深越容易出**。所以每次自检都会：
+**源 ↔ 产物对账（`check-docs.mjs`）**
 
-- 从 `docs/<区>/source/` 读源，抽出**每个标题**（md 的 `#{1,4}` / HTML 的 `<h1-4>`）与**每张配图**；
-- 扫遍该源的所有生成页，收集页内标题 + 页面标题 + `ancestors` + `labels`；
-- 要求源的每一条都能在产物里找到落点。
+- 从 `docs/<区>/source/` 读源，抽**每个 H1–H6 标题**与**每张配图**；产物侧收集页面全部 `h1–h6` + 页面标题 + `ancestors` + `labels`。
+- 每页必须：文件存在、非空壳（剥标签后仍有字或有图）、无 `doc-anchor`、TOC 所有 id 都存在于页面、图片可解析、无预算超限、可见首标题=页标题。
+- 唯一放行的源标题是每源自己的 H1（文档名，与配置标题重复）——必须先写入 `manifest.docTitles`，由对账显式放行，不能靠猜。
+- 当前对账：**237 条标题 / 283 张配图**全部落位；页面总图 **292 张**（含重复引用）。改拆分/改标题后若不通过，优先看是不是 H4/H5 子树丢了或页面首标题不再等于 `title`。
 
-> 实测过一次疑似丢内容：论文 5.1.2 在大纲里看不到，一度以为丢了 —— 实际是被并进了
-> 5.1.1 那一页（**"看不见"不是"丢了"**）。两种都要能区分开，所以断言做的是**覆盖率**。
-> 唯一被放行的是每份源自己的 H1（「文档标题」）：它与源标题重复，故意不渲染 ——
-> 但必须在 `manifest.docTitles` 里**显式记录**才放行，不能靠"猜"。
-> 现在这条对账覆盖 224 条标题、256 张配图。
+---
 
-**⚠️ 标题不再有悬停 `#` 锚点**：
-生成器**不输出** `<a class="doc-anchor">#</a>`，`index.css` 里对应的 5 条规则也删了。
-标题的 `id` **必须保留** —— 右栏大纲、`?s=` 深链、互链的 `#锚点` 全靠它。
-要恢复「悬停复制本节链接」，改 `build-docs.mjs` 里 `decorateHeadings` 的返回值即可。
+### 页内目录、互链、页尾与旧 URL
 
-**⚠️ 正文行宽 = 42 个汉字**（`index.css` 的 `.doc-content p { max-width: 42rem }`）。
-原值 52rem（52 字/行）**超了 W3C《中文排版需求》clreq 的横排上限 48 字**，
-也远超其"书籍正文典型 17–40 字"的区间。只约束**纯段落**：图片、代码块、表格都吃满宽。
+**页内目录（TOC）**
 
-**⚠️ 布局与移动端口径**
+- `manifest.pages[].toc`：首项恒为 `doc-top`（标签=页标题），之后是**主题之下所有标题（H1–H6 全收，含 H3/H4/H5）**；不再截断到 H3。构建用 `dropCount + 1` 跳过主题本身，避免重复。
+- 当前 47 ready 中 **38 页**有 >1 项目录（最多 15 项：`一、菜单栏`、`二、视口工具栏`）；9 页只有 `doc-top`。`toc.length > 1` 才渲染页内目录。
+- 展示位置：**桌面左栏当前页节点下内联**；手机在原有吸顶「目录与大纲」抽屉里共用同一段 JSX。**已删 `xl:hidden`**，768/1024/1440 都能看到并点击；**没有右栏**，不要恢复。
+- **`doc-top` 不渲染成目录第一条**：目录列表只列 `toc.slice(1)`。回到本页开头是独立动作（`data-docs-top`、`backToTopLink()`）：桌面在 `.docs-subbar` 右端，手机在「目录与大纲」吸顶条上、抽屉头部再放一份。它仍调用 `goToAnchor('doc-top')`（写回 `?s=doc-top`、滚动、清高亮），三层容器宽度内都不溢出。当前项目用 `aria-current="location"`；滚动高亮查询覆盖 h1–h6，页顶/首个主题标题时 `activeAnchor` 为空（页树胶囊仍保持当前页选中）。页内目录的 `id` 必须连同 `?s=` 一起工作（深链、刷新、alias）。
+- `check-anchors` 的 `CLICK_ANCHOR` 对 `doc-top` 改点可见的 `[data-docs-top]`，其余标题仍点左栏/抽屉里的目录链接；这样两条入口都被回归覆盖。`doc-top` 仍保留在 `manifest.pages[].toc[0]`（数据契约），只是不再作为列表项渲染。
+- 目录现在**只列 H1–H6 标题**（H3/H4/H5 为主）；若之后要再加回顶入口，不要塞回 `<ul>` 里。
+- `check-anchors` 动态选**5 个有页内目录的页面**（含 TOC 15 项页、长章拆页、论文表/图页）在 390/1024/1440 点击验证；落点最大偏差 0.5px、遮挡 0；**1440 也实测页内目录**（旧版只测手机、1440 无入口的盲区已关闭）。
 
-> ⚠️⚠️ **右栏大纲已整体删除**，正文列放宽到 940px 居中。
-> 完整口径见本节 **「拆分口径、锚点与左栏」**。下表"说明"列里写的旧值是**取值来历**，
-> 保留只为解释"为什么现在是这个数" —— 改之前先确认那套理由还成立。
+**⚠️ 正文互链是路由链接，不是页内锚点**
 
-| 项 | 值 | 说明 |
-| --- | --- | --- |
-| 外层容器 | `max-w-[104rem]`（1664px） | 曾是 100rem→88rem。⚠️ **这个值同时被折射层的定位公式引用**（`index.css` 的 `--docs-wrap-max`），改一处要同时改另一处 |
-| 左栏（页树） | `--docs-rail-w: 20rem`（320px） | 取值 15→12→13→15→**20rem**。加宽是为了容纳**两级下钻**的缩进（一级文档名 + 二级 `一、` `1.` `1.1` 三层），见本节「拆分口径、锚点与左栏」 |
-| 间距 | `gap-6`（24px） | 曾是 32 |
-| 内容列 | **上限 940px（`md:max-w-[58.75rem]`）+ `mx-auto` 居中**；1440→940 / 1920→940 | 删掉右栏后"中+右"的宽度全给这一列，占满会到 1088px（≈68 字/行，偏长），所以**限宽并居中**。`main` 上有 `md:max-w-[58.75rem]` |
-| 正文行宽 | **等于内容列内宽**（不设段落级上限） | 原 `p { max-width: 42rem }` 只约束段落，而列表/图片/表格更宽 —— **同一屏三种右边线**，用户反馈"部分文本没写满就换行"。现在正文吃满内容列，行长由**内容列上限**兜住 |
-| 正文字号 | **16px**（全端一致，**再次确认不动**） | 940 − 64 = 876px 内宽 → **恒定 59 字/行**（改前 832−64=768 → 48 字/行）。⚠️ 用户对字号的要求一贯是"这一版刚好，不要动"；要调行长请调**内容列上限**，别动字号 |
+`onContentClick` 的选择器必须是 `a[href^="#"]:not([href^="/"])`；早先写成 `a[href^="#"]` 会把 `#/docs/<分区>/<页>` 也 `preventDefault`，拿 `/docs/theory/…` 去 `getElementById` 找不到就回落到 `doc-top`：既不换页也不报错。另：`scrollToAnchor` 现在**只在 `id === 'doc-top'` 时**才回落，别的 id 找不到就什么都不做。
+- 锚点 = 标题原文 → `slugify`（保留汉字、空格→`-`、去标点）；**构建期查表必须先 `slugify`**，否则永远退回第一页。宽松兜底：主查 slug，不中再查“去序号前缀”表；撞键记 `null`，不瞎猜。
+- Typora 源里的带空格锚点写 `%20`（`#5.%20实现角色移动`）；互链路径按 basename 对源 id（`.md` 可省）。
+- 互链 `needAnchor` 必须用 **slug 后的标题 id** 判断是否要带 `?s=`（拿标题原文比永远 false，曾让 chapter 化后几乎全部丢锚点）。当前 18 条互链全部通过，其中 12 条带 `?s=`；`check-docs` 验证目标页内锚点存在，`check-anchors` 逐条点击并量落点（≤8px、无遮挡）。
 
-**⚠️ 左栏的层级口径**
+**⚠️ 页尾导航按页面关系算，不按 `order` / `sameDoc`**
 
-左栏不是"按篇幅拆出来的页"的平铺列表，而是**文档自己的目录树**：
-`源 → 祖先标题（分组）→ 页`。分组的来源是构建期给每页记下的 `ancestors`（祖先标题链）。
+- 清单已按「源顺序 → 源内页序」排好；**`order` 只是页在源内的序号**，千万别按它重排跨源页（会把各源第一章排到一起，页尾串页）。
+- 页尾两侧都由 `readyPages`（跳过 pending）里的前后项计算：`data-docs-nav="prev|next"`；量词由 `navKind(from, to)` 决定：
+  - 跨文档 → **篇**（`上一篇/下一篇`）
+  - 同源、任一端是整章页（`ancestors.length === 0`）或不同 H2 → **章**（`上一章/下一章`）
+  - 同一长章拆出的两页之间 → **节**（`上一节/下一节`）
+- UI 不再用 `manifest.next` / `sameDoc`；`next` 字段仍保留在清单里给旧消费者，计算时不要拿它当量词来源。
+- 当前 `check-anchors` 有 6 个页尾用例（`下一节`、`下一章`、`下一篇`、无上一项、无下一项、跨文档）；改 `navKind` 或 `readyPages` 必跑。
 
-| 规则 | 说明 |
+**⚠️ 旧 UE 页 alias（138 条；旧链接的硬契约）**
+
+构建期保留旧的逐标题拆分函数 `splitByNumberedHeading` **只用于在内存里重现旧 UE 页清单**（不再用于出页）；用节点身份 `_nid`（旧页主题节点 → 新页；`decorateHeadings` 实际分配的锚点 id）生成 `manifest.aliases`：
+
+- 实测 **138 条 = 旧清单 138 个 UE 页，missing/extra 均 0**；落到 **29 个新页**；其中 **11 条旧页 id 与新页 id 相同**（不是冲突，`target === 新页`）。`check-docs` 要求 ≥138、关键样例齐全、目标页/源正确、锚点存在、**锚点标题文字=旧页标题**、不与新页路由冲突。
+- 样例：`theory/1-文件` → `theory/一菜单栏-2?s=1-文件-2`；`theory/3-窗口-2` → `theory/一菜单栏-2?s=3-窗口-2`；`theory/2-设置增强输入` → `theory/三实现视角移动?s=2-设置增强输入`；`combat/11-新增前置操作` → `combat/1-实现角色移动?s=11-新增前置操作`；同 id 的 `theory/1-新增映射上下文` → `theory/1-新增映射上下文?s=1-新增映射上下文`。
+- 前端：`pageId` 命中新页时，如该 id 也有 alias 且指向同一页，仍按 alias 规范化 `?s=`；未命中新页则用 `alias.page`。`?s=` 在新页 TOC 里存在（`doc-top`/新标题 id）就保留，否则回落 `alias.anchor`（旧页主题在新页中的实际标题）。规范化使用 `history.replaceState`（不污染后退栈）；直开、刷新、前进/后退、390 直开都有断言。
+- ⚠️ **不要删/改坏 `splitByNumberedHeading` 的旧页复现逻辑**：alias 的“旧页清单”依赖它；删掉或改其边界会让旧 URL 契约改变。若未来明确要删除/批量改标题，先决定是否保留旧 URL，并同步更新 `check-docs` 的 138 下限与样例护栏。
+- 旧 `?s=` 当年 UE 页正文没有标题 id（`toc` 只有 `doc-top`）；现在任意编造的旧 `?s=` 会回落旧主题，不会死链，但不能承诺旧页中任意手工 slug。
+
+---
+
+### 左栏、布局与固定外壳
+
+**当前布局（桌面 ≥768px）**
+
+| 项 | 值 |
 | --- | --- |
-| **三级主次是倒过来的** | `源（文件名）13px semibold 深色 + 上分隔线` > `页 13.5px medium 中灰` > `分组（文档内标题）12px regular 浅灰`。以前正好相反（源 11px 浅灰、分组 14px medium），于是**文档内标题压过了文件名**，而文件名才是分隔符 |
-| **页不带序号** | 原先是 `01 / 02`（页在源内的序号），和标题自带的章节号（`03 2.新建项目和项目模板`）是两套编号，叠在一起很乱。顺序由分组和上下位置表达 |
-| 可折叠，但**默认全展开** | 源与分组各有一个 chevron 按钮（独立的 `<button aria-expanded>`，不与跳转链接抢点击）。折叠状态存 `localStorage['docs.nav.collapsed']` |
-| **点击必须一律生效** | ⚠️ 不要在渲染期加"当前页所在分组强制展开"的守卫。加过一版 `isOpen = activeKeys.has(key)` **或** `!collapsed.has(key)`，后果是**当前页所在的那个源点了没反应**（15 个按钮里 1 个是死的，用户反馈"有的折叠生效，有的不生效"）。守卫要解决的问题（收起后当前页在左栏消失）改由 effect 解决：**路由切进被收起的分组时自动展开它** |
-| 页面标题 = **主题标题** | 取页内**第一个非祖先块**的标题。⚠️ 不是"第一个块的标题" —— 拆出来的页往往以容器标题开头，直接取会把标题写成章名（「2 系统相关技术介绍」），而这一页实际装的是 2.1 大数据平台，真正的主题反而看不到 |
-| **正文从主题标题本身开始** | ⚠️ 这条绕了两圈才定下来。正文是"块的拼接"，拆出来的页常常以 **1~3 个祖先标题块**开头（下钻时父块的标题会并进第一个子页，父的父也会）。现在：**祖先标题全部去掉**（层级由页头面包屑表达）；**主题标题留在正文里、保持源文件里的原始层级**。踩过的两个坑：① 只删第一个祖先 → 主题标题留在正文里与页头重复（实测 16 页）；② 把主题标题也删掉、改由页头显示它 → **被抽去当页头的那一个标题比同级兄弟高一级**：论文 2.2 页装着 2.2 / 2.3 / 2.4 三个**平行**小节，2.2 成了页头 h1，2.3、2.4 留在正文是 h2，同级看起来像父子。<br>`check-docs.mjs` 第 7 节把"正文首个标题**就是**页面标题、且不是祖先"钉死了 |
-| **页头只回答「我在哪」** | 页码 + 来源文档名 + 面包屑 + 前置 + 配套项目，**不再显示页面大标题**（它已经回到正文里）。<br>⚠️ 页面仍需一个 h1：页头放 `<h1 className="sr-only">`（视觉隐藏、读屏与爬虫可见），否则整页没有一级标题、文档结构不合法。<br>⚠️ 正文第一个标题要去掉上边框与上留白（`index.css` 的 `#doc-top + h1..h4` 规则）—— h2 的 `border-top` / `margin-top: 2.75rem` 是给"跟在正文后面的 h2"设计的，出现在卡片开头就是一条多余的横线加一片空白 |
-| 「文档标题」那一层不进左栏 | 一份源只有一个顶层标题时（如「虚幻引擎界面基础操作」），它和源标题说的是同一件事。多顶层标题的源（毕业论文有 10 个 H1）那些 H1 是**章**，必须留着当分组 |
-| 单子页分组自动拍平 | 分组下只有一个页、且没有子分组时，把这一页提上来单独成行（「2.创建蓝图」这种只挂一节的分组，多一层缩进只会让左栏更长更碎） |
-| 分组可点 | 指向它的第一页 —— 分组的引言段就在那一页的正文里 |
-| 悬停提示带「还包含」 | 装箱会把相邻小节并成一页，页标题只取得下第一个；`labels` 字段记着本页实际装了哪几节 |
-| 当前页的小节内联在左栏 | 否则同页的其他小节（如 5.1.2）在左栏完全看不到。⚠️ **`xl:hidden` 已可去掉**（右栏大纲已整块删除，不再有"两处列同一份清单"的重复），但保留它没有副作用 |
+| 外层容器 | `max-w-[104rem]`（1664px） |
+| 左栏 | `--docs-rail-w: 20rem`（320px）；内层 `-mx-5 ps-11 pe-5 pb-6`（左 44 / 右 20 / 底 24），防选中泛光被滚动盒裁切 |
+| 间距 | `gap-6`（24px） |
+| 内容列 | **940px**：`md:max-w-[58.75rem]` + `mx-auto`（1440/1920 都是 940） |
+| 正文行宽/字号 | 正文吃满内容列，**不给 `.doc-content p` 设 max-width**；**16px 不动**；940−64=876px ≈ **59 字/行**。要调行长改内容列上限，不要动字号；不要恢复旧窄列 / 小字号口径 |
+| 右栏 | **无**。旧“本篇大纲”整列已删除；页内目录在左栏/抽屉内联（见上） |
 
-**⚠️ 正文里的文档互链是路由链接，不是页内锚点**
+**左栏（两级下钻 + 当前页页内目录）**
 
-`onContentClick` 的选择器必须是 `a[href^="#"]:not([href^="/"])`。
-早先写的是 `a[href^="#"]`，把 `#/docs/<分区>/<页>` 这种路由链接也接管了 ——
-`preventDefault` 之后拿 `/docs/theory/…` 去 `getElementById`，找不到就回落到 `doc-top`：
-**既不换页也不报错，只是原地滚了一下**。实测全站 9 条互链全部失效了很久。
-另外 `scrollToAnchor` 现在**只在 `id === 'doc-top'` 时**才回落，别的 id 找不到就什么都不做 ——
-正是这个"宽容的回落"把上面那个 bug 藏住了。
-
-**⚠️ 篇尾「下一篇」按清单顺序推导，绝不能按 `order` 排序**
-
-```js
-// ❌ 错：order 是「页在**源内**的序号」，每个源都从 1 开始
-manifestPages.filter(p => p.section === s.id).sort((a, b) => a.order - b.order)
-// ✅ 对：清单本身就是按「源顺序 → 源内页序」产出的，filter 已经保序
-manifestPages.filter(p => p.section === s.id)
-```
-
-按 `order` 排会把各源的"第 01 页"排到一起，于是 `next` 永远指向**下一个文档的同一序号页**。
-实测：`[theory/unreal5-notes] #1 一、概况说明 -> next: 1. 菜单栏`（跨到了「界面基础操作」）。
-论文只有一份源，所以那一档是唯一正确的 —— 这类 bug **只在多源的区里露头**。
-
-同一个错误在 `Docs.tsx` 的左栏 `pages` useMemo 里也犯过一次（见那边的注释）。
-**规矩：`order` 只用于显示「第几节」或排序**同一个源内**的页，跨源比较没有意义。**
-
-篇尾文案跟着 `sameDoc` 走：同一份文档里翻页叫 **「下一节：<页标题>」**，
-跨文档才叫 **「下一篇：<源标题>」**（拿下一页的标题当"下一篇"的名字会让人以为还是同一份文档）。
-
-**⚠️ 大纲的层级表达口径**：**只用缩进 + 字号/字重**，每级缩进 12px；
-一级 12px 半粗、二级 12px 常规、三级 11px 灰 —— 靠**明度差**读层级。
-别用 `├ └` 字符 + 1px 竖线画树：观感偏"文件管理器"，试过并否掉了；
-参考的那种带图标与折叠三角的树属于应用侧栏范式，搬进 224px 的网页大纲里显得沉重，也不采用。
-三级降到 11px 不是随手取的，是为了保证**全部标签不换行**（实测 34/27 项零换行、零截断）。
-
-**⚠️ 桌面端是「固定外壳 + 内部滚动」，不是一个会滚的页面**
-
-用户明确要求「把左侧那一栏（返回作品集 + 5 篇笔记 + 导航）连带着一起固定住」，
-实现方式是桌面端把**页面滚动换成容器滚动**：
-
-| 部件 | 位置 | 作用 |
-| --- | --- | --- |
-| `html.docs-shell` | `useDocsRoute.ts` 用 `matchMedia('(min-width: 768px)')` 开关 | `index.css` 里对 `html` 与 `body` 设 `overflow: clip`，让**页面本身不滚** |
-| `.site-bar.is-fixed` | `TopBar.tsx` 在文档区加这个类 | 页面不滚了 `sticky` 就无从粘起，顶栏必须改 `position: fixed` |
-| 顶栏占位 `h-16` + **文档区横栏** | `Docs.tsx` | 横栏放「返回作品集 + 分区切换」。⚠️ **它在 `#docs-scroll` 内部做 `sticky`**（不再是滚动容器的兄弟），所以正文会从它下面穿过 —— 见下面「横栏折射」一节 |
-| **横栏自己 `sticky`**（`.docs-subbar`） | `index.css` 的 md 媒体查询 + `Docs.tsx` 的类名 | 防「横栏被顶栏吞」的第三道防线，见下面「iPad 上横栏被顶栏吞」 |
-| **窗口滚动守卫** | `TopBar.tsx` 的 `pin` effect | 文档区 md+ 下任何窗口滚动量立刻压回 0（含 `visualViewport` 的 resize / scroll） |
-| `#docs-scroll` | `Docs.tsx` 的 grid 容器，`md:overflow-y-auto` | **唯一的滚动容器**；锚点跳转、大纲高亮都读写它而不是 `window` |
-| 两栏 `md:sticky md:top-0` + 显式高度 | `aside` 自身 | `top-0` = 贴住**滚动容器**的顶边（它已经在顶栏 + 横栏下面了）。高度写 `h-[calc(100dvh-var(--site-bar-h)-var(--docs-subbar-h))]`，内层再 `overflow-y-auto` |
-
-**⚠️ 横栏折射与"可读性底"**
-
-之前横栏是滚动容器的**兄弟**，于是「顶栏占位 64 + 横栏 48 + 滚动容器」这个纵向布局
-让滚动容器的内容**永远从 y=112 开始**，物理上不可能从横栏背后经过 —— 当时实测
-`elementFromPoint(700, 70/80/…/130)` 全部返回 `null`，开/关 `backdrop-filter` 的可见差异只有
-**0.08%**（顶栏同法是 80.95%）。用户反馈的「横栏没有和顶栏一样的透明 + 折射」就是从这里来的。
-
-**（现在是唯一事实，别再按旧结论返工）**：把横栏**搬进滚动容器内部**，
-并配两个件，少一个都会破：
-
-| # | 做法 | 为什么 |
-| --- | --- | --- |
-| 1 | 容器上 `md:mt-[var(--site-bar-h)]` + `md:h-[calc(100dvh-var(--site-bar-h))]` | 让滚动容器的**可视顶边**落在顶栏下沿（y=64），横栏于是停在原来那个视觉位置，**视觉零位移**；高度显式写死，不再依赖 `flex-1`（踩过：flex 分配会让它多出几十像素、横栏被顶到 y=80） |
-| 2 | 紧随其后一条同高的 `.docs-subbar-spacer`（`md:-mt-[var(--docs-subbar-h)]`） | 给 sticky 元件一个位于阈值**之下**的自然位置；没有它，横栏一开始就在 `top` 之上、会跟着内容滚走。负上外边距让它在文档流里等于零高度，正文起始位置与搬动前**逐像素一致**（实测 112） |
-
-搬完之后正文真的从横栏下面穿过，折射有事可做了；代价是**必须给横栏一层可读性底**，
-否则下行正文与横栏里的文字会叠在一起（实测滚到 430 时「1. 版本说明」会从「UE 理论」这个 tab 里透出来）。
-
-**⚠️⚠️ （用户定向）：读数靠底，不靠发光。**
-
-原来那句"补一层浅色晕"是 `filter: drop-shadow(0 1px 3px rgb(255 255 255 / 0.85))`，
-**只写在浅色档、深色档漏了覆盖**，于是整条横栏在深画布上被一圈奶白包住
-（实测同一像素开/关亮度差 **1.67×**，向下溢出约 12px）。用户口径是
-「不需要光晕，就和顶栏保持一致的效果就行，不需要发光」。现在：
-
-| 项 | 值 | 说明 |
-| --- | --- | --- |
-| `filter` | **`none`** | 与顶栏同口径。`check-anchors.mjs` 有一条断言盯着它必须是 `none` |
-| 可读性底 | `background-color` 画布色 **72%**（深色 **62%**） | 用 `background-color` 而不是再加一层 `background-image`，是为了让「渐变底」这一项仍能与顶栏**逐字比对**（材质断言在比 `background-image` / `box-shadow`） |
-| 裸文字的贴字描边 | `text-shadow: 0 0 1px var(--subbar-text-halo)` | 「返回作品集」与未选中的分区 tab 是**裸文本**、没有玻璃底可依靠，这层描边只在字形周围 1px |
-| `backdrop-filter` | 仍然**不要加**在横栏自己身上 | Blur-Budget 断言 + 它会让元素成为 backdrop root（顶栏那三条坑同理） |
-
-⚠️ **不要为了"让折射可见"再动布局**：正文从横栏下穿过这件事经做到了，
-再上移滚动容器会让正文前 48px 永久藏在横栏下面，是拿可用性换装饰，不做。
-
-**⚠️⚠️ iPad Safari 上「返回作品集被顶栏吞掉」**
-
-用户原话：「进毕业区的毕业论文 → 点跳转 book → 在 book 区再跳回毕业区，顶部返回作品集那一栏
-就会被顶栏吞掉，没法操作」。36 组视口的几何扫描（Chrome/CDP）全部正常，说明不是算错，而是
-**文档区的窗口被滚下去了**：
-
-- `html.docs-shell { overflow: clip }` 是"页面不滚"的唯一保证，而 **`clip` 是 Safari 16.4 才支持的取值**，
-  更早的 iOS Safari 会把整条声明丢弃 → 文档区退回普通可滚页面；
-- 横屏地址栏收放会让 `100dvh` 变化、`body` 被撑到比可视区高；橡皮筋回弹也会留下残留滚动量；
-- 此时顶栏是 `position: fixed`（钉在 `top: 0`），而横栏当时**不吸顶**，于是滑到顶栏底下 ——
-  「返回作品集」正好落在顶栏那 64px 里，点不到。
-
-**三道防线，任何一道单独生效都不会再出现那个现象**（改动时不要只留一道）：
-
-| # | 位置 | 做法 | 为什么不能省 |
-| --- | --- | --- | --- |
-| 1 | `index.css` 的 md 媒体查询 | `overflow: clip;` 后面紧跟 `overflow: hidden;`（**顺序不能反**） | 不支持 `clip` 的 Safari 拿到 `hidden`；现代浏览器仍命中 `clip`。⚠️ 两条都给 `html` 与 `body` —— 只给 body 会让 body 变成一个内容溢出的滚动容器（实测多出 124px 可滚高度） |
-| 2 | `Docs.tsx` 的横栏 + `index.css` 的 `.docs-subbar` | `position: sticky; top: var(--site-bar-h); z-index: 40`，并补一层画布色的**可读性底**（浅色 72% / 深色 62%；由它替代原来那句白色 drop-shadow） | 即使窗口真的被滚下去，横栏也只停在顶栏下沿，绝不会滑到它下面。⚠️ 不要给它加 `backdrop-filter`（Blur-Budget 断言 + 只在异常态才需要）；也不要再加回 `filter` 光晕（`docs:anchors` 的材质断言会红） |
-| 3 | `TopBar.tsx` 的 `pin` | 文档区 md+ 下监听 `scroll` / `resize` / `visualViewport`，一有滚动量立刻 `scrollTo(0)` | 兜住前两道都拦不住的路径（回弹、地址栏动画、第三方脚本滚窗口） |
-
-**⚠️ 切页/切分区的滚动归零必须是 `useLayoutEffect`**：
-`useEffect` 跑在绘制之后，切分区时会先画出一帧"旧滚动位置的新页面"，随后才跳回顶部 ——
-那一帧里横栏正好压在顶栏下面，看起来就像横栏被吞了。
-
-**守卫的边界（别写错）**：只在 `html.docs-shell` 存在时压窗口滚动。手机端（<768px）文档区
-**本来就是页面在滚**，主站也是 —— 在那里压窗口滚动会把整站滚不动。
-
-**这一条的守卫是断言，不是注释**：`npm run docs:anchors` 里有一组 ——
-平板与桌面两档视口 × `#/docs/thesis → #/docs/theory → #/docs/thesis` 三轮，
-每轮**故意把窗口强行滚下 220px**，然后断言：`window.scrollY === 0`、
-「返回作品集」的 `top ≥ 顶栏底边`、该坐标 `elementFromPoint` 命中的是它自己、`.docs-subbar` 的 `position === 'sticky'`。
-
-**⚠️ `--docs-subbar-h` 只此一处**（`index.css` 的 `:root`）：三栏的高度算式用它，
-横栏自己的 `h-[var(--docs-subbar-h)]` 也用它。改一个值就够。
-锚点落点**不读**这个变量 —— `Docs.tsx` 直接量横栏的 `offsetHeight`（见下面锚点一节）。
-
-**⚠️ 两栏的高度必须显式、且与真实可用高度一致**
-
-| 写法 | 后果 |
+| 规则 | 口径 |
 | --- | --- |
-| 只写 `flex-1` | 两栏撑到内容高度（实测 20481px），内部滚动不触发，而页面又被 `overflow: clip` 关掉了滚动 → **整个文档区滚不动** |
-| `max-h-[calc(100dvh-4rem)]` + `top-16` | 顶边在滚动容器顶下方 64px，底边 = 64+64+836 = 964 > 视口 900 → **最后 64px 永远在视口外**（用户反馈「左栏最底部文本显示不全」） |
-| 现在：`top-0` + `h-[calc(100dvh-顶栏-横栏)]` + 内层滚动 | 底边正好落在视口下沿 |
+| **两级** | 一级 = 文档列表（每篇一个条目，显示页数）；二级 = 该篇目录。单篇分区（毕业论文）恒为二级、不建一级。 |
+| **`navDepth` 初值** | `pageId ? 2 : 1`；深链/刷新直接进该篇目录。切分区时 effect 把 `navDepth` 设回 `pageId ? 2 : 1` |
+| **进哪一篇必须跳路由** | 点一级条目要改 hash 到该篇第一页，**不能只 `setNavDepth(2)`**（否则 current 仍停上一篇）。 |
+| **一个标题只有一个节点** | `buildNav` 按 `ancestors` 建树；“既是页又是祖先”的节点要合并成同一个（`attachPage`）；`pageTip` 用 `labels` 提示“还包含…”，不要出现同名两条。 |
+| **⚠️ 折叠 key 带 `g:` 前缀** | 祖先 key：`g:${chapter} / ${ancestors.join(' / ')}`；`currentKeys` 漏 `g:` → 自动展开与当前高亮全失效。当前页路径另用 `[revealKey, current?.id]` 触发展开，并有 `forcedOpen` 渲染兜底（只对 `currentKeys`，不要把所有未收起分组都算 active）。 |
+| **折叠交互** | 每个有子节点的行前都有独立 `<button aria-expanded>` 三角；按钮可访问名是“展开/收起 + 标题”，自动化按 `aria-label` 找；叶子行保留同宽占位，文字左对齐。折叠状态存 `localStorage['docs.nav.collapsed']`。当前页的小节目录（H3/H4/H5）内联在**当前页节点之下**，不是第三级导航树。 |
+| **文字层级** | 层级靠缩进（8px/级）+ 淡引导线；页节点 13.5px medium，有子项的 13.5px semibold；不要用 ├─└ 或图标树，也不要恢复旧栏宽 / 三档字号。 |
+| **箭头对齐** | 三角按钮与叶子占位都 `self-start mt-1`，多行标题仍贴首行；`.docs-rail-panel` 左右余量必须够，否则选中外发光被裁。 |
+| **层级动效** | 切层级时新面板用 WAAPI 从 ±22px 滑入（240ms）；不要换 CSS transition。 |
 
-**⚠️ 四处必须一起成立，少一个就是"页面完全滚不动"或"两栏跟着滚走"**：
+**返回入口、横栏与滚动条**
 
-1. **`overflow: clip` 不能用 `hidden`**：`hidden` 会把根元素变成滚动容器、根滚动位置被夹住；
-   `clip` 只裁剪不建滚动容器，`window.scrollY` 归零、`sticky` 语义也不变。
-2. **只给 md 及以上加**（`matchMedia` 判断，不是 CSS 类切换）：手机端没有侧栏，
-   若也被加上 `clip`，就**没有任何滚动手段**了。三处断点必须一致：
-   `useDocsRoute.ts` 的 768 / `index.css` 的 `@media (min-width: 768px)` / `Docs.tsx` 的 `md:`。
-3. **滚动容器的高度靠两条 `shrink-0` 占位 + `md:flex-1`**：
-   外框 `md:h-dvh`，里面依次是「顶栏占位 `h-16`」与「横栏 `h-[--docs-subbar-h]`」，
-   剩下的空间由 `md:flex-1` 拿。**不要再写 `calc(100dvh - var(--site-bar-h))`** ——
-   占位条已经补过一次，再减一次就是重复计算，整块内容会上移、空白全落到最底部。
-4. **`sticky` 必须加在 `aside` 自身，不要外面套一层 div 再 sticky**（踩过两次）：
-   - 给 grid item 加 `align-self: start` → 它缩到内容高度（实测 374px），
-     里面那个 sticky 元素的容器只有 374px，**没有可粘的行程**，直接跟着滚走；
-   - 不加 `align-self: start` 时 grid item 被拉伸到整行高（15800px），
-     但那是 aside 的盒子，套在里面的 div 依然粘不住（sticky 认的是父级内容盒）。
-   正解：**aside 保持默认 stretch、自身 `position: sticky top-0`**。
-   ⚠️ 给 aside 写**显式 `height`** 不影响粘性（粘性行程来自 grid 区域，不是元素高度），
-   但写 `align-self` 会 —— 这两件事不要搞混。
+- **返回入口只在横栏左端**（手机在顶部返回行）：一级（分区页/无 current）= `返回作品集 → #top`；二级（某篇）= `返回 UE 理论 / UE 实战 → #/docs/<分区>`。左栏里那条已删。**点击必须 `e.preventDefault()` 后只改一次 hash**：`href` 与 `onClick` 目标不同，否则同一位置随后变成“返回作品集”，一次点击跳两步（实测回主站）。
+- **横栏（`.docs-subbar`）不设折射，也不挂 `backdrop-filter`**。2026-10 按「方案二 + 甲」删掉了 `.docs-subbar-lens-*` 与对应 `@supports` 回退块：折射层是满宽 fixed，而 `#docs-scroll` 右侧滚动滑块有 15px 压在它范围内，会把滑块顶部扭曲；且滑块宽度平台相关，不能靠内缩解决。
+  - 横栏与顶栏**只共享渐变底、内高光与阴影**（`background-image` / `box-shadow` 逐项一致，材质断言盯着）；`filter: none`；可读性底为 `background-color` 画布色 **72%** / 深色 **62%**；裸文字用 `text-shadow: 0 0 1px var(--subbar-text-halo)`；高度 48px（不由全局 64px 顶栏拉平）。
+  - 横栏是 `#docs-scroll` 第一个 grid 行内的 `sticky top:0`（`md:col-span-full`），所以正文从它下面穿过；`docs-subbar-spacer` 同高且 `-mt` 抵消，既给它“位于阈值之下”的流内位置，又保持正文起始位置。**材质断言要求它没有折射、没有 filter、有可读性底**；不要以“和顶栏一致”为由加回折射。
+- **滚动条**：全站主站 10px / 文档区栏内 6px；令牌 `--scrollbar-w` / `--scrollbar-thumb` / `--scrollbar-thumb-hover`。顶栏折射层按 `right: calc(100vw - 100% - var(--scrollbar-w))` 让开滚动条（`fixed right:0` 是布局视口右缘；不也让会弯掉滑块）。顶栏本体不要加 margin。
 
-**已知代价（不可绕过）**：容器滚动后，浏览器对文档区的**滚动位置恢复失效**
-（刷新回到文首而不是上次读到的位置）；URL 的 `?s=` 仍会跟着变，可分享性保留。
+**视图过渡**
 
-**⚠️ 锚点落点只有一个来源：`--docs-anchor-offset`**
+- `hashchange` 时 `document.startViewTransition` 包住 setState；必须 `flushSync` 才拍得到新 DOM；路由状态是模块级单例（`App.tsx` 与 `TopBar.tsx` 共用一次监听/setState）；路由指纹对“不在文档区”返回 `'(main)'`，否则回主站没有过渡；不支持的浏览器硬切、不引 polyfill；`prefers-reduced-motion` 下 View Transitions 与左栏平移都不做。
 
-`Docs.tsx` 在挂载时量「顶栏高度 + 文档区横栏高度 + 手机端吸顶条高度 + 16px 间隙」写进
-`document.documentElement` 的 `--docs-anchor-offset`，然后三处一起消费它：
+**桌面固定外壳 + 内部滚动**
 
-| 消费方 | 位置 | 说明 |
+桌面 ≥768px（`useDocsRoute` 给 `<html>` 加 `docs-shell`）把页面滚动换成容器滚动；手机仍是页面滚动。
+
+| 部件 | 当前做法 | 作用/注意 |
 | --- | --- | --- |
-| JS 滚动落点 | `Docs.tsx` 的 `scrollToAnchor` | 手机端 `window.scrollTo(top − offset)` |
-| 原生锚点留白 | `index.css` 的 `.doc-h* { scroll-margin-top }` | 顶栏/横栏/吸顶条高度变了自动跟 |
-| 大纲高亮判定线 | `Docs.tsx` 的 `anchorLineTop` | 桌面端直接量「滚动容器顶 + 它的 `scroll-padding-top`」，手机端读这个变量 |
+| `html.docs-shell`（`useDocsRoute` 的 768 matchMedia） | `index.css` 对 `html` 与 `body` 设 `overflow: clip`；**回退用 `@supports not (overflow: clip) { overflow: hidden }`**，不要并列写在后面 | 页面本身不滚；`hidden` 会建根滚动容器、留下残留 scroll；只给 body 会多出滚动源 |
+| `.site-bar.is-fixed` | `TopBar.tsx` 在文档区加类 | 页面不滚后顶栏改 `position: fixed` |
+| `#docs-scroll` | `md:mt-[var(--site-bar-h)]`、`md:h-[calc(100dvh-var(--site-bar-h))]`、`md:grid-cols-[var(--docs-rail-w)_minmax(0,1fr)]`、`md:gap-6`、`md:overflow-y-auto`、`md:pr-2` | **唯一滚动容器**；不是页面滚。**不要**再用顶栏占位 + `flex-1`；容器顶边 64，高度随顶栏走 |
+| `.docs-subbar` + `.docs-subbar-spacer` | 都在 `#docs-scroll` 里，横栏 `sticky top:0`、跨全栏；spacer 同高且负上外边距 | 横栏吸在顶栏下沿（y=64）；spacer 给它“在阈值之下”的流内位置，正文实际从 112 开始；改结构/顺序会让横栏掉到 136 或不再吸顶 |
+| 左栏 `aside` | 自身 `md:sticky md:top-[var(--docs-subbar-h)] md:h-[calc(100dvh-var(--site-bar-h)-var(--docs-subbar-h)-var(--docs-subbar-h))]`；内层 `overflow-y-auto` | 它自然位于横栏这一行之下，所以顶边补 48；高度再扣两次横栏。**sticky 必须加在 aside 自身**（默认 stretch）；不要 `align-self:start`、不要套 div、不要 `md:h-full` |
+| 窗口滚动守卫 | `TopBar.tsx` 的 `pin` effect（见下） | 只对 `html.docs-shell` 生效；手机/主站本来在滚，绝不能压 |
 
-两端不需要分支：横栏在手机端是 `hidden`、吸顶条在桌面端是 `hidden`，
-两者的 `offsetHeight` 自然为 0，同一个公式得出
-**手机 64+0+53+16 = 133** / **桌面 64+48+0+16 = 128**。
-（桌面这个 128 也正好等于「滚动容器顶 112 + `scroll-padding-top` 16」，与 `anchorLineTop` 一致。）
+**⚠️ 窗口滚动守卫（含 iPad Safari 挂起恢复）**
 
-**历史故障**：这三个数以前各写各的（JS 96、CSS 96、高亮线 `HEADER_OFFSET 88+8=96`），
-而手机端顶栏下面压着一条 53px 的「目录与大纲」吸顶条（占 64..117）——
-96 的落点正好**藏在它后面**，用户反馈的"点了目录跳不准"其实是标题被那条横条盖住了。
+用户 iPad/Safari 横屏曾报“返回作品集被顶栏吞掉”；除 `overflow: clip` 外，Safari 挂起恢复会先还原旧滚动量再跑 JS，`scroll` 事件不一定补发，`docs-shell` 类也可能尚未打上。现在三/四道一起守：
 
-**⚠️ 文档区的滚动一律用 `behavior: 'instant'`，不要写 `'auto'`**
-`scroll-behavior` **不是继承属性**，它写在 `html` 上（`index.css:173`，为主站的平滑锚点），
-而 `behavior:'auto'` 的语义是"用计算出来的 scroll-behavior" —— 于是**手机端那条路径一直在做平滑动画**
-（桌面端滚的是 `#docs-scroll` 容器，没被设 smooth，反而是瞬时的）。
-实测表现：点最远的那个大纲项，450ms 后还没滚完，落点差 7–11px 而且每次不一样。
-切页/切视图时的 `scrollTo(top:0)` 同理 —— 写 `'auto'` 会看到"旧页面自己滚回顶部"。
+1. **`@supports not (overflow: clip)` 回退 `hidden`**（`index.css` 的 md 媒体查询；`html` 与 `body` 都写）。现代 Safari/Chrome 命中 `clip`；只有不支持 `clip` 的 Safari 拿回退。
+2. **横栏自身 `sticky`**（`.docs-subbar`）＋可读性底，即使窗口真被滚也只停在顶栏下沿。
+3. **`TopBar.tsx` 的 `pin`**：只在 `docs-shell` 时，对 `scroll` / `resize` / `visualViewport` 的 `resize`+`scroll`、`pageshow`、`visibilitychange(visible)` 响应，立即 `window.scrollTo({top:0,behavior:'instant'})`；`pageshow` 后补一帧 rAF。仅 `docs-shell` 生效，绝不能在主站/手机端压窗口滚动。
+4. **切页/切分区 `useLayoutEffect` 归零**（`Docs.tsx` 的 `pin`）：必须在绘制前，否则会先画一帧旧滚动位置的新页面。
+5. **不要用 `history.scrollRestoration='manual'`**：会破坏 iOS 滑动返回/前进语义；靠 `clip` 从根上取消根滚动量才是正解。
+
+`npm run docs:anchors` 里对应断言：平板/桌面两档 × `#/docs/thesis → #/docs/theory → #/docs/thesis`，故意把窗口强滚 220px，断言 `window.scrollY === 0`、返回入口 `top ≥ 顶栏底边` 且可命中、`.docs-subbar` 为 sticky；alias 测试另覆盖刷新、后退/前进与 390 直开。**必须保留这组断言**。
+
+**已知代价**：容器滚动后，浏览器对文档区的滚动位置恢复失效（刷新回到文首；`?s=` 仍会跟着变）；页面高度需 `min-h-[70vh]` 兜底（末尾很短时最后几项也能滚到停靠位，滚动到底会留白）。
+
+**⚠️ 锚点落点：`--docs-anchor-offset` 与桌面 `scroll-padding-top` 一个都不能少**
+
+- `Docs.tsx` 的 `syncAnchorOffset` 用 `ResizeObserver` + resize 量「顶栏高度 + 横栏高度 + 手机吸顶条高度 + 16px」，写进 `--docs-anchor-offset`；三处消费：JS `scrollToAnchor`、`.doc-h* { scroll-margin-top }`（手机）、`anchorLineTop`（手机）。
+- **桌面**滚动的是 `#docs-scroll`：`html.docs-shell` 下 `.doc-h*` 的 `scroll-margin-top` 清零；桌面 `#docs-scroll` 必须有 `scroll-padding-top: calc(var(--docs-subbar-h) + 1rem)`（=`64px`）。滚动容器顶边 64 + padding 64 = **128**，与 `--docs-anchor-offset`（64 顶栏 + 48 横栏 + 16）和 `anchorLineTop` 一致。
+- ⚠️ 不要再把桌面 `scroll-padding-top` 写回 `16px`（旧 Tailwind `md:scroll-pt-4`）：横栏从 64 占到 112，标题 80 会被直接盖住；`check-anchors` 现在同时量桌面横栏与手机吸顶条遮挡。
+- 手机由 `--docs-anchor-offset` 走 `window.scrollTo(top - offset)`，并在 `.doc-h*` 上用同一变量作 `scroll-margin-top`。**不要硬编码 96/133 等数字**；变量量的是实时高度。`check-anchors` 在 390/1024/1440 三档、5 页、15 项目录上实测；最大偏差 0.5px、遮挡 0。
+- **文档区滚动一律 `behavior:'instant'`**：`scroll-behavior` 写在 `html` 上且不继承；`behavior:'auto'` 会吃它，导致手机端点目录走平滑动画、450ms 后落点还不稳定。切页/切视图 `scrollTo(top:0)` 同理。
 
 **论文 ↔ book-recommendation 的互链**
 
 | 方向 | 声明处 | 渲染处 |
 | --- | --- | --- |
-| 论文 → 项目 | `build-docs.mjs` 的 `SECTIONS[].relatedProject = 'book-recommendation'` | 论文每页页头的「配套项目：<项目名> →」，指向 `#projects` |
-| 项目 → 论文 | `projects.docs_url`（`projects.json` → `npm run db:seed` 入库） | `Projects.tsx` 的 `buildProjectActions` 里那个「毕业设计原文」按钮 |
+| 论文 → 项目 | `build-docs.mjs` 的 `SECTIONS[].relatedProject='book-recommendation'` | 论文每页页头「配套项目：<项目名> →」，指向 `#projects` |
+| 项目 → 论文 | `projects.docs_url`（`projects.json` → `npm run db:seed` 入库） | `Projects.tsx` 的 `buildProjectActions` 里的「毕业设计原文」 |
 
-⚠️ 两边都**不在组件里判断 id**：项目名从 `projects.json` 现取，按钮按字段有无决定显不显示。
-⚠️ `projects.docs_url` 是**数据库列**，改 `projects.json` 之后必须 `npm run db:seed`，
-否则下次 `npm run build` 的 `db:export` 会把它冲掉（第 8 条）。
-
-**怎么验证**
-
-```bash
-npm run build
-npm run docs:verify               # = docs:check + docs:anchors
-npm run docs:check                # 产物自检：源↔产物对账、大纲悬空、配图缺失、路由冲突、预算突破、正文首标题
-npm run docs:anchors              # 真浏览器断言（手机 390 / 平板 1024 / 桌面 1440）+ 导航冒烟 + 跨区互链
-npm run docs:anchors -- --shots   # 顺带截图到 .dsh-shots/
-```
-
-`check-anchors.mjs` 用 Chrome + CDP（Node 自带 WebSocket，**零依赖**），六组断言：
-
-1. **锚点落点**：逐个大纲项 → 点开目录（手机端先展开抽屉）→ 点项 → 量落点。判定：
-   落点误差 ≤ 6px（实测全部 ≤0.5px）；标题**不被吸顶元素遮住**；地址栏 `?s=` 跟着变。
-2. **跨文档互链**：逐条点正文里的 `#/docs/...` 链接，断言 **h1 真的换了**且正文渲染出来了。
-   （这个 bug 的表现是"既不换页也不报错"，只能靠点出来验。）
-3. **侧栏底部裁切**：把每个可见 `aside` 滚到底，断言它的底边不超出视口、
-   且最后一项完整可见。（这是「左栏最底部显示不全」的守卫。）
-4. **左栏折叠**：逐一点击**每一个**折叠按钮，断言都能收起再展开（不许有"点了没反应"的）；
-   再单独验「收起某个源 → 跳进它 → 自动展开且当前页在左栏可见」。
-5. **横栏材质**：逐项比 `.docs-subbar` 与 `.site-bar` 的
-   `background-image` / `box-shadow`（数值量化到 2 位再比，因为顶栏 `box-shadow` 有 320ms 过渡，
- 读到的是插值）。补两条：**横栏的 `filter` 必须是 `none`**（发光滤镜在深色档没有对应覆盖时
-   会整条发光）、**可读性底必须存在**（`background-color` 既不能全透明、也不能没有）。
-   加断言时做过反证：往产物里塞回那句 `drop-shadow`，两条断言立刻红。
-6. **导航冒烟 + 跨区互链**：`#/docs` 落到第一个分区、目录点页能换页、空分区显示空态；
-   以及**论文 ↔ 项目**两条互链的落点（论文页头「配套项目」→ `#projects`；
-   项目卡「毕业设计原文」→ `#/docs/thesis`）。
-
-> 三档视口：手机 390×844 / 平板 1024×768 / 桌面 1440×900。
-> 还有一条前置：**跑之前必须 `npm run build`** —— 它验的是 `dist/` 里的真实产物。
-
-**另：`SectionHeading` 的主键已从展示文案改为 `id`**：
-早先靠 `CHAPTERS.findIndex(s => s.label === eyebrow)` 反查编号，**改一个 label 文案会让章节编号静默消失**
-（不报错、构建通过）；且各调用处的 `?? '中文兜底'` 已与 `navigation.ts` 漂移。
-现在传 `sectionId`，眉题与编号都由 `SECTIONS` 派生。新增区块时传 id，不要再传文案。
-
-**手机端（<768px）的目录是「吸顶入口 + 浮层抽屉」，不是一个普通按钮**：
-入口挂在 `sticky top-16`（正好贴顶栏下沿），抽屉 `fixed top-16 bottom-0` 自带滚动。
-**这三个数（`top-16`、`bottom-0`、顶栏 64px）必须与顶栏高度一致** ——
-历史故障：入口原来是文档区顶部的一个普通按钮，实测滚到 1200px 后它的 `top = -1112`（完全出视口），
-展开的目录块又是 `overflow: visible`，于是读者下滑之后**再也没有任何跳转手段**。
-另：抽屉打开时锁 `body` 滚动、ESC 关闭、点遮罩关闭、打开时焦点移入（与 Lightbox 同一套口径）。
-
-**⚠️ `data-copyable` 里的光标要分开写**（见第 7 条）：`cursor: text` 不能挂在 `[data-copyable] *` 上，
-它会继承式地压过链接与图片的光标（实测文档内链接全是 `text`，读者看不出哪里能点）。
-`cursor: text` 那条必须用 `:where(:not(a):not(button)…)` 包一层把权重清零，否则会压过 `img { cursor: zoom-in }`。
-
-**⚠️ 复制白名单**：文档区正文容器带 `data-copyable`（见第 7 条）——笔记是给人读的，
-必须能选中复制；改这个属性会直接破坏文档区的核心用途。
-
----
-
-### 拆分口径、锚点与左栏
-
-> 背景（用户原话）：「**UE实战后续还有大量更新，所以文档区的目前这个结果得来不易**，
-> 你可以在代码里面这一次多次修改确认的地方，还有其他地方，都加一些注释，
-> 以防后续文档区添加（**格式大概率已经不会改了**）的时候又跑偏」。
-> 所以这一节是**契约**：加新文档时按它做，就不会再回头改结构。
-
-#### 拆分与编号
-
-| 规则 | 口径 |
-| --- | --- |
-| **一篇源拆成多页的触发层级** | `H1`（多 H1 源）/ `H2`（**仅当标题带序号**）/ `H3` / `H4` 各自成页；`H5` 及更深**并入最近的上级页** |
-| **H1 不渲染成页** | 文档标题（`# 闯关游戏实战`）只进清单的 `docTitles`，**不作为页面**；正文从它下面的第一个 H2 开始 |
-| **纯标题页会被收掉** | 判据：`title === docTitles[source]` **且** `toc.length === 1` **且** 正文 < 40 字。⚠️ 三个条件缺一不可 —— 少一个 `toc.length === 1` 就会误删「文档名 + 第一节」合并页（实测删过，UE 理论正文少了一大截） |
-| **序号是「逐级重排」** | `H2` = 中文数字 `一、`；`H3` = **阿拉伯，每章从 1 重新计数**（不是 `3.1`）；`H4` = `父H3号.序号`（如 `1.1`）；`H5+` 不带号 |
-| **`isNumberedHeading` 的两个坑** | 阿拉伯数字**必须带分隔符**（`1.` / `1、`）；中文数字**必须带顿号**（`一、`）。否则「引言」「界面」「大项」这类词会被误判成序号标题 |
-| **标题一个字都不能删** | 用户明确：「标题不能删，对于网页来说不需要，但是实际看文档的 H1 很重要」。原文的 `#`/`##` **全部保留** |
-| **字号/编号写在源里** | 序号是**源文件标题文字的一部分**（在 Typora 里就能看到），不是构建期拼的 |
-
-#### 锚点与互链
-
-| 规则 | 口径 |
-| --- | --- |
-| **锚点 = 标题原文** | 站内 `id` 由 `slugify(标题)` 生成（保留汉字、空格→`-`、其余标点去掉）。源里写 `#1.3 Fab插件的安装` 这种**带序号**的锚点 |
-| **⚠️⚠️ 锚点里的空格要写成 `%20`** | 写 `#5. 实现角色移动`（含空格）会让 Markdown 解析器**不认整条链接**，原样吐成文本（实测那一段变成 `[**…**](../x.md#5. 实现角色移动)` 留在 `<p>` 里）。写成 `#5.%20实现角色移动`，Typora 显示时自动解码、阅读无差别 |
-| **⚠️⚠️ 构建期查表必须先 `slugify`** | `anchorPage` 的键是**标题的 slug**（`5-实现角色移动`），而源里是**标题原文**（`5. 实现角色移动`）。拿原文直接查 → 永不命中 → **每条互链都退回文档第一页**（这个 bug 骗过一整轮） |
-| **宽松兜底** | 主查 slug；不中时再查"**去掉序号前缀**"的表（`自助答疑方法` → `2. 自助答疑方法`）。撞键时值为 `null`，视为找不到 —— **不瞎猜** |
-| 源里的写法 | 用户用 **Typora**，锚点就是标题文字，不需要 GitHub 风格的编号锚点。互链路径写 `../theory/<源名>`（**不带 `.md`** 也认，构建期按 basename 对源 id） |
-
-#### 左栏（两级下钻）
-
-| 规则 | 口径 |
-| --- | --- |
-| **两级** | 一级 = **文档列表**（每篇笔记一个条目）；二级 = **该篇的目录**（`H2` 分组 → `H3`/`H4` 页）。单篇分区恒为二级、不建一级 |
-| **`navDepth` 的初值** | `pageId ? 2 : 1` —— 深链/刷新直接进该篇目录，不挡在文档列表上 |
-| **切分区要退回一级** | 靠 `sectionRef` + effect（`[section.id, pageId]`）。早先只在挂载时算一次 → 换分区后左栏还显示上一篇的目录（看起来像"内容串了"） |
-| **进哪一篇必须跳路由** | 点一级条目要 `window.location.hash = docsHref(section, firstPage.id)`，**不能只 `setNavDepth(2)`** —— 否则 `current` 还停在上一篇的第一页，点哪篇都显示同一篇（实测 bug） |
-| **⚠️⚠️ 折叠的 key 是 `g:${chapter} / ${ancestors.join(' / ')}`** | 祖先 key **必须带 `g:` 前缀**（`buildNav` 的口径）。`currentKeys` 里漏了 `g:` → 与 localStorage 里的值永不相等 → **"跳进被收起的分组自动展开"彻底失效**，还连带**当前页不高亮**（实测）。见 `Docs.tsx` 的 `currentKeys`）
-| **⚠️ 自动展开的 effect 依赖要带页 id** | 只依赖"路径拼串"不够：**先把这一组收起来、再跳到该路径上某一页**时路径完全不变 → effect 不跑。现在依赖 `[revealKey, current?.id]`，并加**渲染期兜底** `forcedOpen`（当前页路径一律展开）。⚠️ 兜底只对 `currentKeys` 生效，别再写成"所有未收起的分组都算 active"（那会让当前页所在分组点不动） |
-| **折叠按钮是箭头本身** | `<button aria-expanded>` 的 `textContent` 是**空的**，可访问名是 `展开/收起 + 分组标题`。写自动化/断言时**按 `aria-label` 定位**，别按文字内容 |
-| **`aria-current` 有两个值** | 叶子页 = `"page"`；**自己有子页的页**在左栏是可展开的**分组行**，高亮打在它上面、值为 `"true"`。查高亮时两个都要认 |
-| **页面项的行文字 = 页标题** | 分组行会多出「N 页」计数。按"整行文字"定位单页时用这个区别 |
-| **二级胶囊要有内衬，但不能用负外边距补** | 一级文档按钮是 `px-2.5`（**10px**），而二级页行原来只有 `py-[5px] pr-2`（**没有 pl**）→ 二级文字贴胶囊左缘、观感与一级不是一套。最终取 **`pl-1.5`（6px）**。⚠️⚠️ 试过 `-ml-2.5`（负边距让胶囊左移、保文字不动）——**已回退**：胶囊背景会伸进箭头那一格（箭头 50~70、胶囊变 50~334，**重叠 8px**），用户反馈"左侧展开箭头产生了拥挤"。硬约束：`文字 x = 胶囊左缘 + 内衬`，而胶囊左缘最小只能是 72（再左就压箭头）→ **内衬要多少、文字就必然右移多少**（6px → 文字 78；10px → 82；0 → 72） |
-| **箭头必须贴「首行」而不是行顶** | 箭头按钮 + 叶子行的同宽占位 span 都带 `self-start mt-1`。⚠️ 行容器是 `items-start`，而箭头是**固定 22px 的按钮**、链接又有 `py-[5px]` → 不给 `mt-1` 就会**贴在文本左上角**（实测偏上 5px，用户反馈过）。加 `self-start`（而不是 `items-center`）是为了**多行标题时仍贴首行**。改后实测中心偏差恒定 1px |
-| **层级动效** | 切层级时**新面板**从来的方向滑入（`useEffect` + `panel.animate`，±22px/240ms）。⚠️ 用 WAAPI 不用 CSS 过渡：React 同一次提交里挂载新面板时 CSS 过渡拿不到"旧值快照"，位置会一帧到位 |
-
-#### 返回入口与横栏
-
-| 规则 | 口径 |
-| --- | --- |
-| **返回入口只在横栏左端** | 一级（分区封面）= `返回作品集 → #top`；二级（某篇目录）= `返回 UE 理论 / UE 实战 → #/docs/<分区>`。左栏里那条已删除（用户："不好看也不好改"） |
-| **⚠️⚠️ 必须 `e.preventDefault`** | 那个 `<a>` 同时有 `href` 和 `onClick`，两者目标不同 → 一次点击跑**两个导航**：onClick 先把 hash 改成分区，而**同一位置的元素随即变成一级的「返回作品集」**，浏览器又按 `href="#top"` 跳一次 → **直接回主站**（用户实测："点一次连续执行了返回和返回作品集"） |
-| **横栏不带折射**| 折射层是满宽 fixed 层（z-39，画在横栏 40 之下），而**右侧滚动滑块**（`#docs-scroll` 右缘 / 宽 15px）有 15px 压在它范围内 → 滑块顶部被扭曲（还带着原生冷蓝灰的箭头按钮）。⚠️ 用户提的另一条路（"把滑动块改到横栏下面"）**不可行**：滑块是滚动容器的右边缘，只能把折射层右边界从 1416 收到 1401（内缩 15px），而 15px 是**平台相关**的（Windows 15 / macOS 覆盖式 0 / Firefox 不同）、且滚动条只在内容溢出时出现 → 要么"有时缩有时不缩"，要么永远缩、横栏右端多出一条无折射的竖缝。**现已删除** `.docs-subbar-lens-layer` / `.docs-subbar-lens` 与那条 `@supports` 回退块；横栏只靠 `background-color: rgb(251 248 243 / 0.72)`（深色 `rgb(21 18 15 / 0.62)`）+ 与顶栏一致的渐变底 / 内高光。⚠️ `check-anchors.mjs` 的横栏材质断言已**反过来**：现在要求"没有折射" |
-| **滚动条是全站规范**（不只文档区） | 主站（根 `html`）**10px** / 文档区栏内 `.docs-scroll`（**6px**，同一套色与形状）。令牌：`--scrollbar-w`、`--scrollbar-thumb`、`--scrollbar-thumb-hover`。⚠️⚠️ **顶栏折射层要按 `right: calc(100vw - 100% - var(--scrollbar-w))` 让开滚动条**：`fixed` 的 `right: 0` 算的是**布局视口右缘**（= 滚动条左缘），而 `100vw` 含滚动条槽（实测 1440 视口：`innerWidth` 1440 / `clientWidth` 1430 / 滚动条 10）→ 不让开就会盖住滚动条、把它弯掉。⚠️ 顶栏本体**不要**跟着加 margin（会多留一条缝）。数值与依据见 `DESIGN.md` 的 Scrollbars 段 |
-
-#### 视图过渡
-
-| 规则 | 口径 |
-| --- | --- |
-| **路由级过渡** | `hashchange` 时 `document.startViewTransition` 包住 setState（`useDocsRoute.ts`）。同文档 View Transitions 已于 **Baseline**（Chrome 111+/Safari 18+/Firefox 144+），不支持的浏览器硬切，**不要引 polyfill** |
-| **⚠️ 必须 `flushSync`** | `startViewTransition` 在回调返回后**立刻**拍照，React 的 setState 是异步的 → 不强制同步刷新就拍到旧 DOM，动画等于没有 |
-| **⚠️⚠️ 路由状态是模块级单例** | `useDocsRoute` 被 `App.tsx` 与 `TopBar.tsx` **两个组件**调用。早先各挂一个 `hashchange` 监听器 → 一次换页触发**两次过渡**，且两套 `lastKey` 各算各的导致「一级→二级」「回主站」被静默跳过。现在只有一处监听/一次 setState，所有实例订阅同一份状态 |
-| **⚠️ 路由指纹要把"不在文档区"算进去** | `fp` 对 `null` 返回 `'(main)'`。只比 section/pageId 的话，**「文档区 → 主站」永远判为没变化**、不起过渡 |
-| `prefers-reduced-motion` | View Transitions 与左栏平移**都完全不做**（不是缩短） |
-
-#### 加一篇新文档的清单
-
-1. 原文放桌面目录（Typora 编辑）；H2/H3/H4 **按上面的编号规范**；
-2. 快照进 `docs/<分区>/source/md/<name>.md`（**md 与 pdf 分目录**，见本节「页头两行制与原件下载」）；
-3. `scripts/build-docs.mjs` 的 `SOURCES` 加一条（**数组顺序 = 左栏顺序**；`order` 只是该源内的页序）；
-4. 配图：`python scripts/optimize_images.py "C:\Users\10045\Desktop\ue5-notes\images" public/docs/ue5/images --only-from-md docs/theory/source/md/<name>.md`（原图在**桌面**，不在仓库里）；
-5. **`npm run fonts:subset`** —— 它会先跑 `docs:build`。
-   ⚠️ 字体子集的 `TARGETS` **必须包含 `public/docs/pages/`**：只扫 `src` 的话，**只出现在笔记正文里的字**（如「闯」）会回退系统字体，和正文其它字不是一套字形；
-6. `npm run build && npm run docs:check && node scripts/check-anchors.mjs`（三件都要过）。
-
-> ⚠️ **改 `scripts/check-anchors.mjs` 时别在注释里写反引号**：那个文件大量使用 `await evaluate(\`…\`)`，
-> 模板串内部是浏览器执行的 JS，注释里一个反引号就会提前闭合字符串 → 整份脚本 SyntaxError，
-> **报错行号还会指到别处**（踩过 6 次，极难定位）。
+两边都**不在组件里判断 id**；`projects.docs_url` 是数据库列，改 `projects.json` 后不 `db:seed` 会被 `db:export` 冲掉。18 条正文互链由 `check-docs`（目标/页内锚点存在）和 `check-anchors`（逐条点击、落点）共同把关。
 
 ---
 
 ### 页头两行制与原件下载
 
-> 用户原话（触发这次改动的两条）：
-> 「在手机端检查毕业论文显示效果的时候，发现在标题或者说面包屑比较长的时候，
-> **后续的跳转文本会进一步拉长顶部显示的长度**」；
-> 「UE 理论里面加上原件下载的按钮或者文本……**如果也是按照现有的方案走，也会出现这个问题**」。
+用户触发：「在手机端检查毕业论文…标题或者面包屑比较长的时候，后续的跳转文本会进一步拉长顶部显示的长度」；UE 理论加原件下载也须同样处理。
 
-#### 页头：恒两行，各管各的溢出
+**页头：恒两行，各管各的溢出**
 
 | 行 | 内容 | 规则 |
 | --- | --- | --- |
-| 行 1 | 页码 + 面包屑 | **`<640px` 恒一行**：只留 `序号 › 文档名 › 本页标题`；中间的祖先段 `max-sm:hidden`；**文档名** `max-sm:min-w-0 max-sm:truncate`（完整名进 `title` 属性）；**本页标题** `shrink-0`。`≥640px` 完整链、可换行（现状） |
-| 行 2 | 动作（每区恒一个） | `<640px` 独占一行；`≥640px` 回到行内。一区一个 ⇒ **加动作不会让页头长高** |
+| 行 1 | 页码 + 面包屑 | `<640px` 恒一行：只留 `序号 › 文档名 › 本页标题`；中间祖先段 `max-sm:hidden`；文档名 `min-w-0 truncate`，标题 `shrink-0`；完整路径在 `title` 和 `sr-only` 里 |
+| 行 2 | 动作（每区恒一个） | `<640px` 独占一行；`≥640px` 行内。一区一个 ⇒ 加动作不会让页头长高 |
 
-**实测（390px，全站文档页）**：改前中位 39 / **最高 126.8**；改后中位 80.6 / **最高 101.9**（「摘要」页，因为它有副标题）。论文 5.2.2.1 从 **126.8 → 80.6**。320px 最差页从 **149.1 → 101.3**。
+- **只在 `<640px` 拆行**（全端拆会让桌面从 39→69px）。`leading-none` 不能省（外层正文行高 1.85 会把每行撑大 6–12px）。
+- `max-sm:flex-nowrap` + `min-w-0` 是“行 1 恒一行”的全部；`media` 隐藏后仍保留**完整路径 `sr-only sm:hidden`**（`aria-label="面包屑"`）给读屏；`h1` 是 `sr-only`。不要把 `max-sm:hidden` 去掉，也不要删掉 `sr-only` 路径。
+- 面包屑显示名是数据：`SOURCES[].displayName`（论文→「借阅大数据图书推荐系统」）与 `pageDisplayTitles`（按标题原文覆盖，如 `摘 要 / Abstract`→「摘要」）；键用标题原文，别用 slug。
+- 正文首标题去上边框/上留白用 `#doc-top + h1..h6` 规则（H5/H6 也要覆盖）。
 
-**⚠️ 四条硬约束（每条都踩过）**：
-
-1. **只在 `<640px` 拆行**。全端拆会让桌面从 39 → 69px（1440px 一行放得下，拆了纯亏）。
-2. **`leading-none` 不能省**。外层容器继承正文 `line-height: 1.85`（29.6px），每行被撑大 6–12px —— 曾量出"越改越高"的假象就是这个原因，排查了很久。
-3. **`max-sm:flex-nowrap` + `min-w-0` 是一行制的全部**。不写 `nowrap` 时它仍是 `flex-wrap`，照样换行（试过，没有用）。
-4. **面包屑的显示名是数据，不在组件里判断**：`SOURCES[].displayName`（文档名，如论文 →「借阅大数据图书推荐系统」）与 `SOURCES[].pageDisplayTitles`（按**标题原文**覆盖，如 `摘 要 / Abstract` →「摘要」）。⚠️ 键用标题原文而不是页 id：页 id 是 slug 产物，改标题会**静默失配**。
-
-**⚠️ 窄屏隐藏的祖先段不在可访问树里**（`display:none`）。当前取舍：面包屑保持简洁，代价是读屏在 `<640px` 听不到中间祖先。要改的话给它加一个 `sr-only` 的完整路径文本，**不要**把 `max-sm:hidden` 去掉。
-
-#### 每个区的动作（恒一个，数据驱动）
+**每个区的动作（恒一个，数据驱动）**
 
 | 区 | 动作 | 来源 |
 | --- | --- | --- |
@@ -1062,53 +762,65 @@ npm run docs:anchors -- --shots   # 顺带截图到 .dsh-shots/
 | UE 理论 | 「原件下载 PDF」 | `SOURCES[].download`（**只给已定稿的四篇**） |
 | UE 实战 | 「配套项目 →」 | 同上，将来接 Demo 预览 |
 
-- **⚠️ 项目名（`BookRecommendation`）只进 `title`**：实测那一个链接宽 **186.5px**，占 390px 行宽的一半，是当时把面包屑挤爆的主因。用户 定向改成「配套项目 →」。
-- **⚠️ 体积也只在 `title` 里**（「PDF 原件 · 约 8.2 MB」）：「原件下载 PDF」本身 111px，再加 `· 8.2 MB` 会挤到放不下第二项。
-- **⚠️ `unreal5-notes` 永远不配 `download`**：它后续还要更新，捆绑会过期的 PDF 更糟。
+- 项目名（`BookRecommendation`）只进 `title`，文案保持「配套项目 →」；体积（约 8.2 MB）也只在 `title`（「原件下载 PDF」本身 111px，再加体积会挤爆 390px 行）。
+- **`unreal5-notes` 永远不配 `download`**（后续还要更新）；论文/实战不提供原件 PDF。
+- 动作在页头是**带下划线的文本链接**（`py-1`，实测元素高约 26.8px）；`.glass-btn` 36.8px 现在只用于篇尾「下一节/下一篇」。
 
-#### 目录：md 与 pdf 分家
+**目录：md 与 pdf 分家**
 
 ```
 docs/<区>/source/
-├── md/    <源 id>.md      ← markdown 快照（进 git）
-├── pdf/   <源 id>.pdf     ← 原件（进 git）
-└── thesis.html            ← 论文是 pandoc 产物，仍留在 source/ 原位（它是 html，不属于 md 这一类）
+├── md/    <源 id>.md      ← UE 笔记快照（进 git；theory + combat）
+├── pdf/   <源 id>.pdf     ← UE 理论原件（进 git；仅 theory 的 4 篇）
+└── thesis.html            ← 论文 pandoc 产物（仍留在 source/ 原位，属 HTML）
 ```
 
-- **`SOURCES[].file` 写 `theory/source/md/x.md`**；`check-docs.mjs` 的 `sourceFile` 三档依次找
-  `source/md/<id>.md` → `source/<id>.html` → `source/<id>.md`（**第三档不能删**，论文靠它）。
-- **⚠️⚠️ md 里的相对路径全部改写成"在新位置真实成立"**：
-  - 图片 → `../../../../public/docs/ue5/images/<子目录>/<名>.webp`
-    （**注意是 `.webp`**：仓库里没有 png 原件，站点引用的就是 WebP；原来写的 `.png` 在仓库里从来不存在）
-  - 互链 → `../../../../docs/<区>/source/md/<源 id>.md`（**补上了 `.md` 后缀**：原来有几条省略后缀，在 GitHub/VS Code 里点不动）
-  - **构建不受影响**：`build-docs.mjs` 只取路径的 **basename** 去配图与对源 id。
-- **⚠️ 从桌面覆盖 md 之后要重跑一次路径规范化**（桌面原稿的写法是 `..\images\…`）。
-  这条维护动作与第 12 节"第 1 步路径规范化"是同一件事的延伸。
+- `SOURCES[].file` 写 `theory/source/md/x.md`；`check-docs` 的 `sourceFile` 依次找 `source/md/<id>.md` → `source/<id>.html` → `source/<id>.md`（第三档给论文/未来 HTML 源，不能删）。
+- **⚠️ md 里的相对路径要在新位置真实成立**：图片 → `../../../../public/docs/ue5/images/<子目录>/<名>.webp`（仓库无 png 原件）；互链 → `../../../../docs/<区>/source/md/<源 id>.md`（补 `.md`，GitHub/VS Code 也能点）。构建只取 basename 配图/配源。
+- **⚠️ 从桌面覆盖 md 后要重跑路径规范化**（桌面是 `..\images\…`）。
+- **H5 现在由构建器识别，不用改源**；若将来新增 H5，照常写 `#####` 即可（进 TOC，不单独成页）。
 
-#### 原件 PDF 的管线（只换编码，版式一字不动）
+**原件 PDF 管线（只换编码，版式一字不动）**
 
 | 项 | 值 |
 | --- | --- |
 | 生成器 | `python scripts/compress_attachments.py`（读桌面 `ue5-notes\theory\*.pdf`） |
-| 手法 | PyMuPDF 的 `page.replace_image` **原地换内嵌图编码**：页数 / 页面尺寸 / 文本层 / 版式 / 图片像素尺寸全不动 |
-| 为什么能小 4.2× | Typora 把 1680×1050 的截图**按无损 PNG** 嵌进去，单张 1.3–1.6 MB，占 PDF 的 92–98%。同图改 JPEG q82 后 108–258 KB |
-| ⚠️ 为什么用 JPEG 不用 WebP | PyMuPDF 在一部分 xref 上会拒 WebP（`FzErrorFormat`，实测几十次），JPEG 在 4 个文件里 100% 成功 |
-| 实测 | blueprint-base 13.4→**4.5**｜ue5-window-base 49.9→**8.2**｜ue5-window-advanced 49.0→**8.8**｜blueprint-program-base 45.7→**16.6** MB |
-| 复制 | **`build-docs.mjs` 每次构建把 `docs/<区>/source/pdf/*.pdf` 复制到 `public/docs/<区>/source/pdf/`** |
-| ⚠️ 少了复制会怎样 | 构建照样成功，但浏览器请求到静态服务器兜底的 `index.html` —— 症状是「**点了下载得到一张网页**」（实测踩过）。`check-docs.mjs` 第 8 节按字节数逐个核对，就是防这个 |
+| 手法 | PyMuPDF `page.replace_image` 原地换内嵌图编码：页数 / 页面尺寸 / 文本层 / 版式 / 图片像素尺寸全不动 |
+| 为什么用 JPEG | Typora 把 1680×1050 截图按无损 PNG 嵌进，单张 1.3–1.6MB，占 PDF 92–98%；JPEG q82 后 108–258KB；PyMuPDF 对部分 xref 的 WebP 会 `FzErrorFormat` |
+| 复制 | `build-docs.mjs` 每次构建把 `docs/<区>/source/pdf/*.pdf` 复制到 `public/docs/<区>/source/pdf/` |
+| 校验 | `check-docs` 第 8 节按清单字节数逐篇核对，并反向禁止清单外 PDF 残留；共 4 个源 |
 
-- **`public/docs/<区>/source/` 是产物、进 `.gitignore`**（`public/docs/*/source/`）；**源在 `docs/` 里，那个进 git**。
-- **`downloadInfo` 的 `href` 断言的是复制之后的位置**，所以复制那一步必须排在 `manifestPages` 之前。
-- 字节数在**构建期 stat** 出来写进 manifest（`download.bytes` / `download.mb`），界面上就不会出现"写着 8.2 MB 实际 16 MB"。
-- **⚠️ 前端拼地址要两段**：`BASE_URL` + `DOCS_FETCH_BASE`（`docs`）+ manifest 的 `href`。
-  只拼 `BASE_URL` 会请求 `/theory/source/pdf/x.pdf`（少了 `docs`）→ 又是一个"下载得到网页"。
+- `public/docs/<区>/source/` 是产物、在 `.gitignore`（`public/docs/*/source/`）；源在 `docs/` 进 git。`downloadInfo.href` 断言的是复制后的位置，所以复制必须排在 `manifestPages` 之前。
+- 字节数在构建期 stat 写进 `download.bytes`/`download.mb`；前端拼地址要 `BASE_URL + DOCS_FETCH_BASE`（`docs`）+ manifest.href，否则下载到 `index.html`。
 
-**怎么验证**
+---
+
+### 怎么验证
 
 ```bash
-npm run docs:build && npm run docs:check        # 第 8 节会核对 4 个原件的字节数
-npm run build                                    # dist/docs/theory/source/pdf/*.pdf 必须存在
+npm run docs:build                  # 源 → public/docs/pages + src/data/docs.json；打印各篇屏数与超阈值
+npm run docs:check                  # 产物自检（无需浏览器）
+npx vite build                      # 重建 dist，check-anchors 要读真实产物；也可 npm run build（含 db:export）
+npm run docs:anchors                # 真浏览器断言（390 / 1024 / 1440）
+npm run docs:verify                 # = docs:check + docs:anchors
+npm run docs:anchors -- --shots     # 截图到 .dsh-shots/
 ```
+
+`check-docs` 当前覆盖：**页文件/空壳、TOC id、配图存在与路径（与浏览器同口径，不许 `..` 逃出 public）、figure 结构、预算、路由与互链、旧页 alias（≥138/标题落点/冲突）、源↔产物（H1–H6 标题 + 配图）、可见首标题=页面标题、PDF 字节数**。当前结果必须全绿：`47 ready + 1 pending`，`平均 3.8 屏/篇`，`正文 44,902 字 · 图 292 张 · 互链 18 条 · 旧页 alias 138 条`，超阈值 0，237 标题/283 图落位。
+
+`check-anchors` 当前覆盖（动态选样，不是写死旧页）：
+1. **页内目录落点**：5 个有目录的页面（含 15 项目录与长章拆页）× 390/1024/1440；点目录→误差≤6px、无遮挡、`?s=` 写回；**1440 也必须有可点页内目录**。
+2. **旧页 alias / 深链**：7 个直开样例、2 个旧 `?s=`、刷新、后退/前进、新旧同 id、390 直开。
+3. **跨文档互链 18 条**逐条点击；12 条带 `?s=` 验落点。
+4. **页尾导航 6 用例**（上一节/上一章/下一篇/无前后项/跨文档）。
+5. **横栏材质**：渐变底/内高光与顶栏一致、无折射、`filter:none`、可读性底存在；深浅各验。
+6. **左栏折叠 / 侧栏底部 / 导航冒烟**：每个按钮可开合、跳转自动展开；滚到底不裁切；`#/docs` 与空分区可用。
+
+> `check-anchors` 需要 `dist/` 是最新的（`npx vite build` 或 `npm run build`）；只跑 `docs:build` 不够。`npm run build` 会触发 `db:export`，改数据时按第 7 条处理。
+> ⚠️ 改 `scripts/check-anchors.mjs` 时别在注释里写反引号：文件大量使用 `await evaluate(\`…\`)`，反引号会提前闭合模板串导致 `SyntaxError`，报错行常指到别处。
+
+**手机目录抽屉**：<768px 为吸顶入口（`top-16`）+ `fixed top-16 bottom-0` 抽屉；`top-16`/`bottom-0` 与顶栏 64 必须一致；抽屉内共用左栏 JSX（含当前页内目录 H3/H4/H5）；打开锁 body 滚动、ESC/遮罩关闭、焦点移入。`data-copyable` 的光标隔离：`cursor:text` 不能挂 `[data-copyable] *`，用 `:where(:not(a):not(button)…)`，否则链接/图片光标被压；文档正文容器保持 `data-copyable`。
+**另：`SectionHeading` 的主键是 `id`**：传 `sectionId`，眉题与编号由 `SECTIONS` 派生；别再按 `label` 反查文案。
 
 ---
 
@@ -1239,7 +951,7 @@ npm run build
 
 ## 16. 触屏交互层：`:hover` 的能力门 ↔ 滚动照亮 ↔ 按压反馈
 
-**涉及文件**：`src/index.css`（能力门 8 处 / 触屏门 2 处 / `.glass-lit-scrolled` / `.glass-lit-press`）、
+**涉及文件**：`src/index.css`（能力门 9 处 / 触屏门 2 处 / `.glass-lit-scrolled` / `.glass-lit-press`）、
 `src/hooks/useInViewLight.ts`（两个钩子）、`src/App.tsx`（挂在 `.app-root` 上）。
 
 **用户口径**：「现在手机端和平板端采用的也是 PC 端的鼠标悬停逻辑，
@@ -1251,10 +963,9 @@ npm run build
 1. **触屏的 `:hover` 会粘住，且滚动不脱开。** iPhone 模拟 + 真实触摸事件实测：
    点按前 `matches(':hover') = false`；点按后 `true`、面光 1、`box-shadow` 换成点亮态；
    再滚开 420px **仍然亮着**，只被后续点击解除。
-2. **Tailwind 的 `hover:` 工具类早就自带能力门，本站自定义的那几条没有。**
-   产物里能看到 4 个 `@media (hover:hover)` 块，而 `.glass-lit:hover`（全站 34 处使用点）、
-   `.bar-control:hover`、`.glass-btn:hover`、文档区链接与配图**都在门外**。
-   所以触屏上只有这几处会粘。这也解释了为什么"有的元素正常、有的元素焊死"。
+2. **Tailwind 的 `hover:` 工具类自带能力门，本站自定义的那几条没有。**
+   `.glass-lit:hover`、`.bar-control:hover`、`.glass-btn:hover`、文档区链接与配图都已统一补进
+   `@media (hover: hover) and (pointer: fine)`；以后新增自定义 `:hover` 也要照样包门。
 3. **`hover: none` 不等于 `:hover` 不会匹配。** W3C Media Queries 4 原文：
    *"authors should be careful not to assume that the `:hover` pseudo class will never match
    on a device where `hover:none` is true"*。判据只能是**能力查询**，不能靠猜设备。
@@ -1263,7 +974,7 @@ npm run build
 
 | # | 做法 | 位置 | 改错会怎样 |
 | --- | --- | --- | --- |
-| 1 | 每一条自定义 `:hover` 包进 `@media (hover: hover) and (pointer: fine)` | `index.css`（8 处门） | 漏一条 → 那一条在触屏上继续粘死 |
+| 1 | 每一条自定义 `:hover` 包进 `@media (hover: hover) and (pointer: fine)` | `index.css`（9 处门） | 漏一条 → 那一条在触屏上继续粘死 |
 | 2 | `:hover` 从 `.glass-lit.glass-lit-on` 那一组里**拆出去**，`:focus-visible` 与 `[aria-*]` 留在原位 | 同上 | ⚠️ 一起包进门 → 键盘用户失去焦点反馈、选中态在触屏上消失 |
 | 3 | 触屏补两级：`.glass-lit-scrolled`（滚动照亮）+ `.glass-lit-press`（按压） | 钩子加类 + 触屏门里的规则 | 少了 → 触屏只剩"点一下，什么都不亮" |
 
@@ -1272,17 +983,16 @@ npm run build
 | 参数 | 取值 | 为什么 |
 | --- | --- | --- |
 | 判定 | 与视口**中线最近**的那一个 | 按"进入视口"在一屏 3~4 张卡时会同时点亮好几块，读起来是"整页在闪" |
-| 锚点 | 视口高度 **42%** | 手机上底部压着 Tab Bar（约 90px），几何中线落在它后面，按 0.5 算会稳定地"亮下面那张" |
-| 观察方式 | IntersectionObserver（整视口为根），**不监听 scroll** | 滚动过程零 `getBoundingClientRect`；进出各回调一次 |
+| 锚点 | 视口高度 **42%** | 手机上底部压着 Tab Bar，几何中线落在它后面，按 0.5 算会稳定地"亮下面那张" |
+| 观察方式 | **IntersectionObserver + scroll 监听**：观察器只维护“在视口内”的候选集；`scroll`（`passive` + rAF 合并）驱动几何重算，`resize` / `visualViewport` 重扫 | ⚠️ 只靠观察器会冻结：一屏多张卡都已进入视口后没有进出事件，`scan` 不再运行（用户实测“证书/奖项之间卡住、跳号”）。不要删 scroll 监听 |
 | 候选集 | 活的：进出视口由观察器增删 + MutationObserver 补 `observe` | `.glass-lit` 是动态的（筛选重建、文档区正文运行时 fetch） |
 
 **⚠️ 桌面端两道门都要留**：钩子里 `matchMedia('(hover: hover)')` 直接 return（省掉无谓开销），
 CSS 里 `.glass-lit-scrolled` 只在 `@media not all and (hover: hover)` 内生效（鼠标环境下加了类也无视觉变化）。
 实测 1440 宽滚动时 `.glass-lit-scrolled` 数量恒为 **0**，而 hover 照常亮。
 
-**⚠️ 两类元素被排除在照亮之外**
+**⚠️ 以下元素被排除在照亮之外**
 
-口径从"凡带 `.glass-lit` 就都接"收紧为"**除筛选胶囊与文档区目录外都接**"。
 排除机制是给元素加 **`data-scroll-lit="off"`**，钩子用
 `.glass-lit:not([data-scroll-lit="off"])` 选择候选。为什么用属性而不是类名：
 语义自解释（"这一块不要滚动照亮"），而且不会被 Tailwind 的工具类排序或 `class` 字符串拼接弄丢。
@@ -1291,16 +1001,17 @@ CSS 里 `.glass-lit-scrolled` 只在 `@media not all and (hover: hover)` 内生�
 | --- | --- | --- | --- |
 | 筛选胶囊 | 项目区岗位方向、技能区岗位模板 tab、技能区高频标签 | `Projects.tsx` / `Skills.tsx`（共 12 个元素） | 照亮材质（琥珀描边 + 淡琥珀底 + 琥珀字）与 `glass-chip-on` 的**选中态几乎一样**，实拍确认会被读成"这个筛选项被选中了"；而琥珀在本站代表"可用 / 当前 / 关键" |
 | 文档区目录 | 左栏分区列表、左栏页树、顶部分区 tab | `Docs.tsx`（平板触摸下实测 40 个元素） | ① 它们躺在**自己的滚动容器**里（`overflow-y-auto`），而照亮按**视口中线**判定，在那种容器里等于"永远亮最上面那一项"，没有意义；② 当前项的选中态本来就常驻点亮，再叠一层会分不清"我读到这里"与"我停在这一页" |
+| 手机底部 Tab Bar | 5 个固定 tab | `MobileTabBar.tsx` | 固定在视口下沿、永远在视口内，不排除就会在页尾抢走唯一的高亮 |
 
-**不排除的**：卡片、项目行、证书卡、联系区入口、顶栏控件、手机 Tab Bar、文档区正文里的动作件。
-它们被照亮没有第二重语义可混淆。
+**联系区**：只照亮外层大卡片（`.glass-panel.glass-lit`）；内部四颗入口按钮**不挂 `.glass-lit`**（用户定向「亮外部的大卡片，不亮内部的几个小按钮」），不要为了“统一”把泛光加回小按钮。
+其余不排除：卡片、项目行、证书卡、顶栏控件、文档区正文里的动作件。
 
 ⚠️ 报告观感问题时**不要**改用"给照亮换一套更淡的材质"来收尾：那会破坏
 「选中 = 把悬停效果固定住」这条从就定下的规则（选中与悬停必须逐字相同）。
 该让路的是"哪些元素参与照亮"，不是"照亮长什么样"。
 
-⚠️ 新增带 `.glass-lit` 的组件时先问一句：**它有没有"当前项"语义，或者它是不是躺在自己的滚动容器里？**
-两条占一条就加 `data-scroll-lit="off"`（判据与验证方法见下）。
+⚠️ 新增带 `.glass-lit` 的组件时先问一句：**它有没有"当前项"语义、是不是躺在自己的滚动容器里、是不是固定底栏？**
+占一条就加 `data-scroll-lit="off"`；像联系区这种“整卡一个光源”的，内部小件不挂 `.glass-lit`。
 
 **怎么验证**（口径固定下来，别再手测）
 
@@ -1398,9 +1109,9 @@ npm run build
 | scripts/assets/shoayuan-emblem.png | materials/icons/ | 图标源图形（**进 git**） |
 | docs/assets/screenshots/hero.webp | materials/site/hero.webp | README 展示图（**进 git**） |
 | public/resume.pdf | public/downloads/resume.pdf | 不再有单份文件躺在部署根 |
-| public/assets/、public/projects/、public/certificates/ | public/images/ 平铺 | 靠**文件名前缀**分辨：rand-* / proj-* / cert-* / vatar-* |
+| public/assets/、public/projects/、public/certificates/ | public/images/ 平铺 | 靠**文件名前缀**分辨：`brand-*` / `proj-*` / `cert-*` / `avatar-*` |
 
-顶层条目 17 → 10（含 .github 等）。仓库根只留"功能族"：
+仓库根只留"功能族"（另有 README/LICENSE 等说明文件）：
 src（应用源码）｜public（部署根）｜docs（文档管线）｜materials（源素材）｜scripts（纯脚本）｜database（数据源）。
 
 ### .gitignore 的口径
@@ -1419,24 +1130,58 @@ materials/
 ### 改路径时容易漏的四处
 
 1. **src/data/*.json 是产物**：
-pm run build 会跑 db:export 用数据库**覆盖**它们。
+nnpm run build 会跑 db:export 用数据库**覆盖**它们。
    改图片/简历路径**必须改 database/portfolio.db**，改 JSON 是白改（实测第一次就白改了）。
 2. **index.css 里 url("/assets/…") 是绝对路径**：解析基准是**域名根**，而本站部署在
-   /jyl-site/ 子路径下 —— 它此前能用**纯属侥幸**（public/assets/ 恰好与部署根下的 ssets/ 同名）。
+   /jyl-site/ 子路径下 —— 它此前能用**纯属侥幸**（public/assets/ 恰好与部署根下的 assets/ 同名）。
    而且 --cao-mark 是**自定义属性**，Vite **不重写**其中的 url，必须自己写成相对路径
    （../images/brand-cao-mark.webp，相对 CSS 自身）。
 3. **public/sitemap.xml 里其实没有简历条目**（此前以为有）—— 简历链接来自 index.html 与
-   src/data/profile.json 的 
-esumeUrl，两处都要改。
+   src/data/profile.json 的 `resumeUrl`，两处都要改。
 4. **scripts/gen-preview-icons.ps1 里是硬编码绝对路径**（D:\code\jyl-site\scripts\assets），
    已改成 $PSScriptRoot 相对定位 —— 换机器/换盘符不再失效。
 
 ### 验证方式
 
-	sc + docs:check + docs:anchors + uild，再加一次**真浏览器运行时复验**：
-首页 13 张图全加载、downloads/resume.pdf 返回 200 application/pdf、
+tsc + docs:check + docs:anchors + build，再加一次**真浏览器运行时复验**：
+首页图片全加载、downloads/resume.pdf 返回 200 application/pdf、
 证书灯箱与项目截图灯箱都能取到图、**网络层 404 数为 0**。
 "移完路径就提交"是不够的 —— 数据链、CSS 相对路径、SQLite 源这三处都不在类型系统里。
+
+---
+
+## 19. Vite dev 依赖扫描 ↔ `public/preview/` 独立产物
+
+`vite.config.ts` 固定写 `optimizeDeps.entries: ['index.html']`，**不要删**。
+
+- Vite 8 默认会扫根目录下所有 HTML（不是只看 `index.html`）；而 `public/preview/*/index.html`
+  是各演示项目独立构建的静态产物，带着自己的 bare import（例如 `@emotion/is-prop-valid`）
+  和未安装到本站的依赖。
+- 一旦被扫到，冷启动日志会出现
+  `[optimizer] Failed to run dependency scan. Skipping dependency pre-bundling`，
+  随后 `react-dom` 预构建失配，浏览器报
+  `does not provide an export named 't'`，React 无法挂载，`app:ready` 永远不来，
+  开屏就停在 67%「仍在装订，请稍候…」。
+- 验证：清 `node_modules/.vite` 后 `npm run dev`，日志不再出现 `Failed to run dependency scan`；
+  页面开屏应在数秒内完成并挂载 React（浏览器 console 无 pageerror）。
+  `public/preview/` 下的页面只作为静态 iframe 资源，不要加进本站依赖图。
+- `server.watch.ignored` 必须保留 `**/.dsh-shots/**`：`docs:anchors` 的临时 Chrome profile 写在这里，
+  若 dev 同时运行、Vite 监听它，Windows 上被锁住的 Cookies 会让 watcher 抛 `EBUSY` 并终止 dev server。
+
+---
+
+## 20. 小屏/平板固定层可读性（顶栏 / 文档横栏 / 底部 Tab Bar）
+
+规则在 `src/index.css` 文件**末尾**（必须压过前面的 `.glass-panel` / `.site-bar`）：
+
+- `≤1100px`：`.site-bar` 改 `backdrop-filter: blur(16px) saturate(1.3)`，并隐藏
+  `.site-bar-lens-layer` 折射带；`.docs-subbar` 加 `backdrop-filter: blur(14px) saturate(1.2)`（底仍 72%/62%）。
+- `<768px`：`.docs-mobile-sticky`（文档「目录与大纲」吸顶条）与 `.mobile-tabbar-panel`（底部 Tab Bar）
+  加 `backdrop-filter: blur(...)`，保留 62% 玻璃底；静态 `.glass-panel` 卡片不受影响。
+- **为什么**：手机/平板主站正文从顶栏下穿过；手机文档还有吸顶目录条与底栏。只有折射、没有模糊时，
+  下层大标题会透出来盖住站点名和按钮（390px 实测），而桌面大屏保持原样。
+- **不要改**：≥1101px 的桌面顶栏仍走「透明叠层 + SVG 折射」；`check-anchors` 的 1440px
+  「横栏材质与顶栏不漂移、横栏无折射」断言仍要绿。改完请在 390/768/1024 滚动后再拍图确认。
 
 ---
 

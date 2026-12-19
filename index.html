@@ -23,7 +23,7 @@
     />
     <title>蒋宇龙 · 信息技术综合岗位</title>
     <!-- 头像预加载：React 挂载前即开始下载，挂载后瞬间可见（消除头像在关键路径末端的问题） -->
-    <link rel="preload" as="image" href="images/avatar-blue.webp" />
+    <link rel="preload" as="image" href="images/avatar-red.webp" />
     <script>
       // 主题初始化：默认自动（跟随系统深浅色），避免首屏闪烁。
       // ⚠️ 联动维护点（详见 MAINTAINING.md 第 1 条）
@@ -92,223 +92,458 @@
          这里用同一个类名、同一优先级，`@media print` 里的 `!important` 照样压得住。 */
       .print-blocked { display: none; }
     </style>
-    <!-- 首屏静态骨架：React 挂载前直接可见（消除 JS 加载期白屏）；
-         挂载后 createRoot 替换 #root 内容，<style> 常驻 body 兜底样式过渡。
-
-         ⚠️ 联动维护点（详见 MAINTAINING.md 第 1 条）
-         本骨架的**盒模型必须与 src/components/Hero.tsx 逐项一致**，否则交接时会跳动。
-         历史上正是因为两处不一致，导致挂载瞬间 H1 下移 84px、副题横向收窄 224px。
-         改动 Hero.tsx 的以下任一项时，必须同步改下面的 <style>：
-           容器 max-width / 内边距 / 上下对齐方式 / 最小高度
-           H1 与副题的字号（Tailwind 的 --text-* 是 clamp 值，不是固定 px）
-           头像尺寸 / 各段 margin
-         骨架里使用的 clamp 值抄自 src/index.css 的 @theme --text-*，改字体比例时要一起改。 -->
-    <!-- ===== 首屏加载页 =====
+    <!-- ===== 首屏加载页 · 线装成册 =====
          它承担 React 挂载前的**全部**空窗，是这一段时间里唯一可见的东西。
+         视觉叙事：纸底上一根琥珀装订线 + 三个回环结 + 竖排草书姓名/职名 + 「蒋」印。
+         线长直接由真实进度 shown% 驱动；三结分别对应三信号，不是按时间演的假进度。
 
-         ⚠️ 为什么现在敢这么做：静态 Hero 骨架已删除。以前那段时间显示的是骨架，
-            而骨架只覆盖 Hero、且不认识路由 —— 用户 2026-09 的截图里，"文档区直开"
-            和"主页冷启动"看到的是同一个主站 Hero 半成品，就是这个原因。
-            删掉骨架、由这一层独占空窗之后，"半加载"在物理上不可能出现。
+         ⚠️ 进度必须来自真实信号：
+              fonts = document.fonts.ready → 第 1 结
+              paint = 连续两帧可绘         → 第 2 结
+              app   = React 挂载并渲染完   → 第 3 结，且**唯一决定放行的信号**
+            只有 app:ready 且读数到 100% 才落印（data-ready=1），停 260ms 收束，再 is-out；
+            减动效时 coda=0、fade=1ms。8s / 20s 只换提示文案，绝不提前揭示空壳。
+            移除时清 rAF、app:ready 监听和 8s/20s/coda 定时器；视觉层 aria-hidden，
+            读屏只读 #boot-sr 的阶段文本（不逐帧播报百分比）。
+            ⚠️ 若改 profile.name / title，请同步改开屏的姓名、职名与印字。 -->
+<style id="boot-style">
+  /* 暖纸 + 石墨 + 琥珀；深浅只换变量，不重写规则（对齐 DESIGN.md 的 One-Theme Rule）。
+     #boot 的主题底色必须内联在这里：外链 CSS 到达前也不能白底。 */
+  #boot {
+    --b-bg: #fbf8f3;
+    --b-ink: #221f1a;
+    --b-soft: #6b5f4e;        /* 小字：5.88:1 on paper */
+    --b-amber-text: #9d5300;  /* 字级琥珀：5.40:1 on paper */
+    --b-count: #804400;       /* 读数：7.38:1 on paper */
+    --b-thread: #9d5300;
+    --b-seal: #9d5300;
+    --b-hair: rgba(34, 31, 26, .13);
+    --b-wash: rgba(217, 122, 6, .07);
+    --b-vignette: rgba(34, 31, 26, .035);
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background-color: var(--b-bg);
+    color: var(--b-ink);
+    transition: opacity .42s cubic-bezier(.22, 1, .36, 1);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .dark #boot {
+    --b-bg: #15120f;
+    --b-ink: #ece7df;
+    --b-soft: #b3a894;        /* 7.95:1 on dark */
+    --b-amber-text: #f2a93b;  /* 9.34:1 */
+    --b-count: #f3d9ac;       /* 13.62:1 */
+    --b-thread: #f2a93b;
+    --b-seal: #f2a93b;
+    --b-hair: rgba(236, 231, 223, .15);
+    --b-wash: rgba(242, 169, 59, .075);
+    --b-vignette: rgba(0, 0, 0, .26);
+  }
+  #boot::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(58% 46% at 50% 46%, var(--b-wash), transparent 72%),
+      radial-gradient(90% 80% at 50% 50%, transparent 60%, var(--b-vignette) 100%);
+  }
+  #boot.is-out { opacity: 0; pointer-events: none; }
 
-         ⚠️ 兜底策略改过（这是上一版真正的 bug）：上一版 4s 到点就**无条件放行**，
-            开发服务器挂载慢时它会在 React 挂载前撤走，露出骨架 —— 也就是用户看到的
-            "开屏动画走完之后依旧是首屏半加载"。现在**只有 React 真的挂载了才撤**，
-            超时只换提示文案，绝不揭示一个没画完的页面。
+  .boot-inner {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: clamp(1.55rem, 3.9vh, 2.5rem);
+    padding: 1.5rem;
+    transform: translateY(-.35vh);
+  }
 
-         ⚠️ 进度必须来自真实信号，不做假进度条：
-              fonts = document.fonts.ready ─┐
-              paint = 连续两帧可绘         ├─ 各占 1/3
-              app   = React 挂载并渲染完   ┘   ← **唯一决定放行的信号** -->
-    <div id="boot" role="status" aria-live="polite" aria-label="正在加载">
-      <div class="boot-stage" aria-hidden="true">
-        <span class="boot-beam"></span>
-        <span class="boot-core"></span>
+  /* 顶部档案眉题：中文 + 短横线 + 等宽英文，作为「档案」语汇的现代注脚 */
+  .boot-overline {
+    display: flex;
+    align-items: center;
+    gap: .72rem;
+    margin: 0;
+    font-family: "Victor Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 9.5px;
+    line-height: 1;
+    letter-spacing: .26em;
+    color: var(--b-soft);
+    white-space: nowrap;
+    animation: boot-rise .56s cubic-bezier(.16, 1, .3, 1) .04s both;
+  }
+  .boot-overline .zh {
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-weight: 500;
+    font-size: 10px;
+    letter-spacing: .32em;
+    color: var(--b-amber-text);
+    padding-left: .32em;
+  }
+  .boot-overline .rule { width: 22px; height: 1px; background: var(--b-hair); }
+  .boot-overline .year { color: var(--b-amber-text); letter-spacing: .18em; }
+
+  /* 中央：左落款（职名 + 印）— 中装订线 — 右书名（草书姓名），左右平衡 */
+  .boot-mark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(1.35rem, 2.65vw, 2.4rem);
+  }
+  .boot-side {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1.65rem;
+    min-width: 34px;
+  }
+  .boot-role {
+    margin: 0;
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-weight: 500;
+    font-size: 11px;
+    line-height: 1;
+    letter-spacing: .3em;
+    color: var(--b-amber-text);
+    white-space: nowrap;
+    animation: boot-rise .62s cubic-bezier(.16, 1, .3, 1) .36s both;
+  }
+  .boot-seal {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--b-seal);
+    border-radius: 3px;
+    color: var(--b-seal);
+    font-family: "Liu Jian Mao Cao", "Noto Sans SC", serif;
+    font-size: 25px;
+    line-height: 1;
+    opacity: 0;
+    transform: scale(1.3) rotate(-2deg);
+    transform-origin: 50% 50%;
+  }
+  .boot-seal::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border: 1px solid var(--b-seal);
+    border-radius: 4px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* 装订线：发丝脊线常驻；琥珀线随真实百分比生长；三个结对应三信号 */
+  .boot-thread {
+    display: block;
+    width: auto;
+    height: clamp(15.5rem, 37vh, 21.5rem);
+    aspect-ratio: 64 / 340;
+    flex: none;
+    overflow: visible;
+  }
+  .boot-spine { stroke: var(--b-hair); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .boot-line {
+    stroke: var(--b-thread);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  .boot-knot {
+    fill: var(--b-thread);
+    opacity: 0;
+    transition: opacity .38s cubic-bezier(.16, 1, .3, 1);
+  }
+  #boot[data-s1="1"] .boot-knot[data-k="1"],
+  #boot[data-s2="1"] .boot-knot[data-k="2"],
+  #boot[data-s3="1"] .boot-knot[data-k="3"] { opacity: 1; }
+  #boot.is-waiting .boot-thread { animation: boot-breathe 2.8s cubic-bezier(.45, 0, .55, 1) infinite; }
+  #boot[data-ready="1"] .boot-thread { animation: none; }
+
+  /* 书法名：三个字竖排，逐字落墨。字体由 index.html 已内联的柳建毛草提供，零新增请求 */
+  .boot-name {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin: 0;
+    font-family: "Liu Jian Mao Cao", "Noto Sans SC", serif;
+    font-weight: 400;
+    font-size: clamp(4.15rem, 6.55vw, 5.9rem);
+    line-height: .96;
+    color: var(--b-ink);
+    user-select: none;
+  }
+  .boot-name span {
+    display: block;
+    animation: boot-char .66s cubic-bezier(.16, 1, .3, 1) both;
+  }
+  .boot-name span:nth-child(1) { animation-delay: .10s; }
+  .boot-name span:nth-child(2) { animation-delay: .18s; }
+  .boot-name span:nth-child(3) { animation-delay: .26s; }
+
+  /* 底部读数：读数用深琥珀 / 暖米白，提示用通过 AA 的暖灰（替代现版 .75 透明 → 3.88:1 / 2.61:1） */
+  .boot-readout {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: .58rem;
+    animation: boot-rise .56s cubic-bezier(.16, 1, .3, 1) .30s both;
+  }
+  .boot-count {
+    display: inline-flex;
+    align-items: baseline;
+    font-family: "Victor Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: .66rem;
+    line-height: 1;
+    letter-spacing: .16em;
+    color: var(--b-count);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+  .boot-count b { font-weight: 400; font-size: 1.18rem; letter-spacing: .02em; }
+  .boot-count .unit { margin-left: .18em; opacity: .82; }
+  .boot-hint {
+    min-height: 1.45em;
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-weight: 500;
+    font-size: 10.5px;
+    line-height: 1.45;
+    letter-spacing: .16em;
+    color: var(--b-soft);
+    text-align: center;
+    white-space: nowrap;
+  }
+  .boot-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  @keyframes boot-char {
+    from { opacity: 0; transform: translateY(.34em); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes boot-rise {
+    from { opacity: 0; transform: translateY(7px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes boot-breathe {
+    0%, 100% { opacity: .82; }
+    50% { opacity: 1; }
+  }
+  /* 钤印：只在真实 100% 且 app:ready 后触发；只做 transform/opacity */
+  #boot[data-ready="1"] .boot-seal {
+    animation: boot-stamp .3s cubic-bezier(.16, 1, .3, 1) both;
+  }
+  #boot[data-ready="1"] .boot-seal::after {
+    animation: boot-ring .72s cubic-bezier(.16, 1, .3, 1) .12s both;
+  }
+  @keyframes boot-stamp {
+    0% { opacity: 0; transform: scale(1.3) rotate(-2deg); }
+    65% { opacity: 1; }
+    100% { opacity: 1; transform: scale(1) rotate(0deg); }
+  }
+  @keyframes boot-ring {
+    0% { opacity: .5; transform: scale(.94); }
+    100% { opacity: 0; transform: scale(1.42); }
+  }
+
+  /* 移动端：同一构图收窄，去掉英文眉题与多余小动作；不加模糊/滤镜/大图 */
+  @media (max-width: 640px) {
+    .boot-inner { gap: 1.5rem; padding: 1.25rem; }
+    .boot-overline { font-size: 9px; letter-spacing: .2em; gap: .6rem; }
+    .boot-overline .en, .boot-overline .rule--en { display: none; }
+    .boot-mark { gap: 1.15rem; }
+    .boot-side { gap: 1.2rem; min-width: 28px; }
+    .boot-role { font-size: 10px; letter-spacing: .26em; }
+    .boot-seal { width: 30px; height: 30px; font-size: 21px; }
+    .boot-name { font-size: clamp(3.45rem, 16.6vw, 4.25rem); }
+    .boot-thread { height: clamp(13.75rem, 31vh, 17rem); }
+    .boot-hint { font-size: 10px; letter-spacing: .12em; }
+  }
+  @media (max-height: 680px) and (min-width: 641px) {
+    .boot-inner { gap: 1.2rem; }
+    .boot-thread { height: 13.5rem; }
+    .boot-name { font-size: 3.7rem; }
+    .boot-overline { display: none; }
+  }
+
+  /* 减弱动态：不画线、不呼吸、不逐字、不响铃；直接呈现完整线稿 + 真实读数；
+     钤印只做「出现」，不做缩放；收束等待在 JS 里也置 0；淡出 1ms。 */
+  @media (prefers-reduced-motion: reduce) {
+    #boot, .boot-count b { transition-duration: 1ms; }
+    .boot-overline, .boot-role, .boot-name span, .boot-readout { animation: none !important; }
+    .boot-thread, .boot-line { animation: none !important; }
+    .boot-line { stroke-dashoffset: 0 !important; }
+    .boot-knot { transition: none; }
+    #boot[data-ready="1"] .boot-seal { animation: none !important; opacity: 1 !important; transform: none !important; }
+    #boot[data-ready="1"] .boot-seal::after { animation: none !important; opacity: 0 !important; }
+  }
+</style>
+
+<!-- 视觉层全部 aria-hidden；读屏只读下面唯一的稳定状态文本（避免 0→100 每帧刷屏） -->
+<div id="boot" role="status" aria-live="polite" aria-busy="true" data-ready="0" class="is-waiting">
+  <div class="boot-inner" aria-hidden="true">
+    <p class="boot-overline">
+      <span class="zh">个人档案</span>
+      <span class="rule"></span>
+      <span class="en">PERSONAL ARCHIVE</span>
+      <span class="rule rule--en"></span>
+      <span class="year">2026</span>
+    </p>
+
+    <div class="boot-mark">
+      <div class="boot-side">
+        <p class="boot-role">信息技术综合岗位</p>
+        <span class="boot-seal">蒋</span>
       </div>
-      <div class="boot-readout">
-        <span class="boot-pct"><b id="boot-pct">0</b>%</span>
-        <span class="boot-hint" id="boot-hint"></span>
+
+      <svg class="boot-thread" viewBox="0 0 64 340" fill="none" focusable="false" aria-hidden="true">
+        <path class="boot-spine" d="M32 6V334"/>
+        <path class="boot-line" id="boot-line" pathLength="1"
+              d="M32 6V42C32 28 52 30 52 46C52 62 32 66 32 82V154C32 140 12 142 12 158C12 174 32 178 32 194V266C32 252 52 254 52 270C52 286 32 290 32 306V334"/>
+        <circle class="boot-knot" data-k="1" cx="52" cy="46" r="3.3"/>
+        <circle class="boot-knot" data-k="2" cx="12" cy="158" r="3.3"/>
+        <circle class="boot-knot" data-k="3" cx="52" cy="270" r="3.3"/>
+      </svg>
+
+      <div class="boot-name">
+        <span>蒋</span><span>宇</span><span>龙</span>
       </div>
     </div>
-    <style id="boot-style">
-      #boot {
-        position: fixed;
-        inset: 0;
-        z-index: 9999;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: clamp(1.5rem, 4vh, 2.75rem);
-        background-color: #fbf8f3;
-        transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+
+    <div class="boot-readout">
+      <span class="boot-count"><b id="boot-pct">0</b><span class="unit">%</span></span>
+      <span class="boot-hint" id="boot-hint">正在装订档案…</span>
+    </div>
+  </div>
+  <span class="boot-sr" id="boot-sr">正在加载个人作品集</span>
+</div>
+
+<script>
+  /* ===== 生产候选：真实三信号 + 100% 后收束、is-out、460ms 移除；不使用假进度 =====
+     与现版差异（都很小、可逐段移植）：
+       1) 同名保留 #boot / boot-pct / boot-hint / is-out / 460ms；保留 8s / 20s 只换提示。
+       2) 用 data-s1/s2/s3 标记三信号；用 data-ready 触发钤印；
+       3) 100% 后先停留 coda=260ms（显示「已装订成册」+ 落印），再 is-out；reduced-motion 时 coda=0；
+       4) 移除时清 rAF、清 app:ready 监听、清 8s/20s 定时器（现版此处会常驻 60fps rAF）；
+       5) 视觉层 aria-hidden，读屏只读 #boot-sr 的阶段性文案（加载中 / 较慢 / 失败 / 完成）。
+  */
+  (function () {
+    var boot = document.getElementById('boot')
+    if (!boot) return
+    var pctEl = document.getElementById('boot-pct')
+    var hintEl = document.getElementById('boot-hint')
+    var srEl = document.getElementById('boot-sr')
+    var lineEl = document.getElementById('boot-line')
+    var reduceMQ = window.matchMedia('(prefers-reduced-motion: reduce)')
+    var reduced = reduceMQ.matches
+    var codaMs = reduced ? 0 : 260
+    var state = { fonts: false, paint: false, app: false }
+    var shown = 0
+    var ready = false
+    var done = false
+    var raf = 0
+    var slowId = 0, failId = 0, codaId = 0, removeId = 0
+
+    function score() {
+      return Math.round(((state.fonts ? 1 : 0) + (state.paint ? 1 : 0) + (state.app ? 1 : 0)) / 3 * 100)
+    }
+    function markSignal(name) {
+      if (state[name]) return
+      state[name] = true
+      boot.setAttribute('data-s' + (name === 'fonts' ? '1' : name === 'paint' ? '2' : '3'), '1')
+    }
+    function markReady() {
+      if (ready) return
+      ready = true
+      boot.setAttribute('data-ready', '1')
+      boot.setAttribute('aria-busy', 'false')
+      boot.classList.remove('is-waiting')
+      if (hintEl) hintEl.textContent = '已装订成册'
+      if (srEl) srEl.textContent = '加载完成，正在展开页面'
+      codaId = setTimeout(finish, codaMs)
+    }
+    function finish() {
+      if (done) return
+      done = true
+      if (raf) cancelAnimationFrame(raf)
+      raf = 0
+      window.removeEventListener('app:ready', onAppReady)
+      clearTimeout(slowId); clearTimeout(failId); clearTimeout(codaId)
+      if (reduceMQ.removeEventListener) reduceMQ.removeEventListener('change', onMotionChange)
+      boot.classList.add('is-out')
+      removeId = setTimeout(function () {
+        if (boot.parentNode) boot.parentNode.removeChild(boot)
+      }, 460)
+    }
+    function tick() {
+      var target = score()
+      if (shown !== target) {
+        shown += shown < target ? Math.max(1, Math.ceil((target - shown) / 6)) : -1
+        if (shown > target) shown = target
+        if (pctEl) pctEl.textContent = String(shown)
+        if (lineEl) lineEl.style.strokeDashoffset = String(1 - shown / 100)
       }
-      .dark #boot {
-        background-color: #15120f;
-      }
-      #boot.is-out {
-        opacity: 0;
-        pointer-events: none;
-      }
-      /* 一道竖向细光：上下淡出、中间最亮，靠 scaleY 呼吸而不是改高度（只动合成层） */
-      .boot-stage {
-        position: relative;
-        width: 1px;
-        height: clamp(9rem, 30vh, 17rem);
-        background-image: linear-gradient(
-          to bottom,
-          transparent,
-          rgba(132, 116, 96, 0.55) 22%,
-          rgba(157, 83, 0, 0.9) 50%,
-          rgba(132, 116, 96, 0.55) 78%,
-          transparent
-        );
-        transform-origin: center;
-        animation: boot-breathe 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-      }
-      .dark .boot-stage {
-        background-image: linear-gradient(
-          to bottom,
-          transparent,
-          rgba(236, 231, 223, 0.28) 22%,
-          rgba(242, 169, 59, 0.95) 50%,
-          rgba(236, 231, 223, 0.28) 78%,
-          transparent
-        );
-      }
-      /* 光核：细光正中一颗很小的亮斑 + 一圈光晕，缓慢上下浮 */
-      .boot-core {
-        position: absolute;
-        left: 50%;
-        top: 50%;
-        width: 3px;
-        height: 3px;
-        margin: -1.5px 0 0 -1.5px;
-        border-radius: 9999px;
-        background-color: #9d5300;
-        box-shadow: 0 0 12px 4px rgba(217, 122, 6, 0.4);
-        animation: boot-drift 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-      }
-      .dark .boot-core {
-        background-color: #f2a93b;
-        box-shadow: 0 0 14px 5px rgba(242, 169, 59, 0.45);
-      }
-      .boot-readout {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 0.5rem;
-        font-family: "Victor Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
-        font-size: 0.6875rem;
-        letter-spacing: 0.18em;
-        color: rgba(71, 85, 105, 0.75);
-      }
-      .dark .boot-readout {
-        color: rgba(179, 168, 148, 0.7);
-      }
-      .boot-pct b {
-        font-weight: 400;
-        font-variant-numeric: tabular-nums;
-      }
-      .boot-hint {
-        min-height: 1em;
-        font-size: 0.625rem;
-        letter-spacing: 0.06em;
-        opacity: 0.75;
-      }
-      @keyframes boot-breathe {
-        0%,
-        100% {
-          transform: scaleY(0.82);
-          opacity: 0.7;
-        }
-        50% {
-          transform: scaleY(1);
-          opacity: 1;
-        }
-      }
-      @keyframes boot-drift {
-        0%,
-        100% {
-          transform: translateY(-1.15rem);
-        }
-        50% {
-          transform: translateY(1.15rem);
-        }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        #boot,
-        .boot-pct b {
-          transition-duration: 1ms;
-        }
-        .boot-stage,
-        .boot-core {
-          animation: none;
-        }
-      }
-    </style>
-    <script>
-      (function () {
-        var boot = document.getElementById('boot')
-        if (!boot) return
-        var pctEl = document.getElementById('boot-pct')
-        var hintEl = document.getElementById('boot-hint')
-        var state = { fonts: false, paint: false, app: false }
-        var shown = 0
-        var revealed = false
-        function score() {
-          return Math.round(((state.fonts ? 1 : 0) + (state.paint ? 1 : 0) + (state.app ? 1 : 0)) / 3 * 100)
-        }
-        /* 百分比平滑爬升：数字不能做 CSS 过渡，用 rAF 插值，避免 0→33→66 的跳变 */
-        function tick() {
-          var target = score()
-          if (shown !== target) {
-            shown += shown < target ? Math.max(1, Math.ceil((target - shown) / 6)) : -1
-            if (shown > target) shown = target
-            if (pctEl) pctEl.textContent = String(shown)
-          }
-          if (!revealed && state.app) reveal()
-          requestAnimationFrame(tick)
-        }
-        function reveal() {
-          revealed = true
-          /* 等到 100% 再撤，让读数走到头，不半路消失 */
-          var wait = function () {
-            if (shown < 100) return setTimeout(wait, 60)
-            boot.classList.add('is-out')
-            setTimeout(function () {
-              if (boot.parentNode) boot.parentNode.removeChild(boot)
-            }, 460)
-          }
-          wait()
-        }
-        if (document.fonts && document.fonts.ready) {
-          document.fonts.ready.then(function () {
-            state.fonts = true
-          })
-        } else {
-          state.fonts = true
-        }
-        requestAnimationFrame(function () {
-          requestAnimationFrame(function () {
-            state.paint = true
-          })
-        })
-        /* React 挂载完成 —— **唯一**的放行条件 */
-        window.addEventListener('app:ready', function () {
-          state.app = true
-        })
-        /* 超时只换提示，**绝不**放行：没有 app:ready 就说明页面还没画好，
-           这时候撤掉加载页只会露出一个空壳（这正是上一版的 bug）。 */
-        setTimeout(function () {
-          if (!state.app && hintEl) hintEl.textContent = '加载较慢，请稍候…'
-        }, 8000)
-        setTimeout(function () {
-          if (!state.app && hintEl) hintEl.textContent = '加载失败，请刷新页面'
-        }, 20000)
-        requestAnimationFrame(tick)
-      })()
-    </script>
+      /* 唯一放行条件：app:ready（state.app） + 读数真的到 100%；到达后先钤印收束，再 is-out */
+      if (!ready && state.app && shown >= 100) markReady()
+      if (!done) raf = requestAnimationFrame(tick)
+    }
+    function onAppReady() {
+      markSignal('app')
+      /* 慢加载文案只可能出现在 app 未到之前；到达即撤销 */
+      clearTimeout(slowId); clearTimeout(failId)
+      if (srEl && !ready) srEl.textContent = '页面已就绪，正在整理版面'
+    }
+    function onMotionChange() {
+      reduced = reduceMQ.matches
+      codaMs = reduced ? 0 : 260
+    }
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () { markSignal('fonts') })
+    } else {
+      markSignal('fonts')
+    }
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { markSignal('paint') })
+    })
+    window.addEventListener('app:ready', onAppReady, { once: true })
+
+    slowId = setTimeout(function () {
+      if (state.app) return
+      if (hintEl) hintEl.textContent = '仍在装订，请稍候…'
+      if (srEl) srEl.textContent = '加载较慢，请稍候'
+    }, 8000)
+    failId = setTimeout(function () {
+      if (state.app) return
+      if (hintEl) hintEl.textContent = '加载失败，请刷新页面'
+      if (srEl) srEl.textContent = '加载失败，请刷新页面'
+    }, 20000)
+    if (reduceMQ.addEventListener) reduceMQ.addEventListener('change', onMotionChange)
+    raf = requestAnimationFrame(tick)
+  })()
+</script>
+
     <div id="root">
     </div>
     <!-- 打印拦截提示：只在 @media print 下显示（见 src/index.css 的 print 段）。

@@ -106,11 +106,11 @@ export default function Hero() {
               title="点击放大查看"
             >
               <img
-                src="images/avatar-blue.webp"
-                alt="蒋宇龙证件照"
+                src="images/avatar-red.webp"
+                alt="蒋宇龙红底证件照"
                 width={400}
                 height={560}
-                className="h-16 w-16 rounded-full object-cover shadow-lg ring-4 ring-brand-100 transition-transform group-hover:scale-105 sm:h-24 sm:w-24 dark:ring-brand-500/25"
+                className="h-16 w-16 rounded-full object-cover object-[50%_18%] shadow-lg ring-4 ring-brand-100 transition-transform group-hover:scale-105 sm:h-24 sm:w-24 dark:ring-brand-500/25"
               />
             </button>
           </div>
@@ -176,8 +176,8 @@ export default function Hero() {
       {/* 头像放大查看 */}
       {showAvatar && (
         <Lightbox
-          src="images/avatar-blue.webp"
-          alt="蒋宇龙证件照"
+          src="images/avatar-red.webp"
+          alt="蒋宇龙红底证件照"
           onClose={() => setShowAvatar(false)}
         />
       )}
